@@ -1,0 +1,16 @@
+{
+  "name": "localmodelrouter",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pool local AI models across a building's machines over LAN via a central router.",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "server": "node packages/server/src/index.js",
+    "client": "node packages/client/src/index.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

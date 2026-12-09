@@ -1,0 +1,167 @@
+'use strict';
+
+const path = require('path');
+const express = require('express');
+const { buildMiddleware } = require('./auth/middleware');
+const { hashPassword, signValue, verifyValue } = require('./auth/auth');
+const { createProxy } = require('./proxy/proxy');
+const { UsageLogger } = require('./usage/logger');
+const { Registry } = require('./registry/registry');
+
+function parseCookies(req) {
+  const header = req.headers.cookie || '';
+  const cookies = {};
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    cookies[key] = decodeURIComponent(part.slice(idx + 1).trim());
+  }
+  return cookies;
+}
+
+/**
+ * Wrap an async route handler so any thrown/rejected error is forwarded to
+ * Express' error handler instead of crashing the process (Express 4 does not
+ * catch async errors automatically).
+ */
+function asyncHandler(fn) {
+  return (req, res, next) => {
+    Promise.resolve(fn(req, res, next)).catch(next);
+  };
+}
+
+/**
+ * Wire the Express app: auth routes, registry, usage, /v1 proxy, and the
+ * static dashboard. Returns { app, registry, usageLogger }.
+ */
+function createApp({ store, registry, usageLogger, proxy, middleware, sessionSecret }) {
+  const app = express();
+  app.use(express.json({ limit: '4mb' }));
+  app.use((req, res, next) => {
+    req.cookies = parseCookies(req);
+    next();
+  });
+
+  // ---- Auth --------------------------------------------------------------
+
+  app.post('/api/signup', (req, res) => {
+    const { username, password } = req.body || {};
+    if (!username || typeof username !== 'string') {
+      return res.status(400).json({ error: { message: 'username is required' } });
+    }
+    try {
+      const user = store.createUser({ username, passwordHash: password ? hashPassword(password) : null });
+      return res.status(201).json({ username: user.username, token: user.token, warn: 'save this token; it is shown only once' });
+    } catch (err) {
+      return res.status(err.statusCode || 500).json({ error: { message: err.message } });
+    }
+  });
+
+  app.post('/api/login', (req, res) => {
+    const { username, token } = req.body || {};
+    if (!username || !token) {
+      return res.status(400).json({ error: { message: 'username and token are required' } });
+    }
+    const user = store.getUserByToken(token);
+    if (!user || user.username !== username) {
+      return res.status(401).json({ error: { message: 'invalid credentials' } });
+    }
+    const signed = signValue(user.username, sessionSecret);
+    res.cookie('lmr_session', signed, {
+      httpOnly: true,
+      sameSite: 'lax',
+      maxAge: 30 * 24 * 60 * 60 * 1000,
+    });
+    return res.json({ username: user.username });
+  });
+
+  app.post('/api/logout', (req, res) => {
+    res.clearCookie('lmr_session');
+    return res.json({ ok: true });
+  });
+
+  app.get('/api/me', middleware.requireSession, (req, res) => {
+    return res.json({ username: req.user.username });
+  });
+
+  app.post('/api/token/reset', middleware.requireSession, (req, res) => {
+    const result = store.resetToken(req.user.username);
+    return res.json({ username: result.username, token: result.token, warn: 'save this token; it is shown only once' });
+  });
+
+  // ---- Registry ----------------------------------------------------------
+
+  app.post('/api/hosts', middleware.requireBearer, (req, res) => {
+    const { host, port, models, nodeId } = req.body || {};
+    if (!host || !port || !Array.isArray(models)) {
+      return res.status(400).json({ error: { message: 'host, port, and models are required' } });
+    }
+    const node = {
+      nodeId: nodeId || req.user.username,
+      host,
+      port: parseInt(port, 10),
+      token: req.token,
+      models,
+    };
+    const saved = registry.registerHost(node);
+    return res.json({ id: saved.id, nodeId: saved.nodeId });
+  });
+
+  app.post('/api/hosts/:id/heartbeat', middleware.requireBearer, (req, res) => {
+    const saved = registry.heartbeat(req.params.id, (req.body || {}).models);
+    if (!saved) return res.status(404).json({ error: { message: 'unknown host' } });
+    return res.json({ status: 'ok' });
+  });
+
+  app.post('/api/hosts/:id/deregister', middleware.requireSession, (req, res) => {
+    registry.remove(req.params.id);
+    return res.json({ ok: true });
+  });
+
+  app.get('/api/hosts', middleware.requireSession, (req, res) => {
+    return res.json({ hosts: registry.listHosts({ onlineOnly: false }) });
+  });
+
+  // ---- Usage -------------------------------------------------------------
+
+  app.get('/api/usage', middleware.requireSession, (req, res) => {
+    const { model, host, username, limit } = req.query;
+    return res.json({ logs: usageLogger.list({ model, host, username }, parseInt(limit, 10) || 200) });
+  });
+
+  // ---- Model proxy -------------------------------------------------------
+
+  app.get('/v1/models', middleware.requireBearer, asyncHandler(proxy.handleModels));
+  app.post('/v1/messages', middleware.requireBearer, asyncHandler(proxy.handleMessages));
+  app.post('/v1/chat/completions', middleware.requireBearer, asyncHandler(proxy.handleChatCompletions));
+
+  // ---- Dashboard (static) ------------------------------------------------
+
+  app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
+
+  app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'static', 'index.html')));
+  app.get('/static/*', (req, res) => {
+    res.sendFile(path.join(__dirname, 'static', req.params[0] || 'dashboard.js'));
+  });
+
+  // ---- Error handler -----------------------------------------------------
+
+  // Catches errors from asyncHandler-wrapped routes and any unexpected throw.
+  // eslint-disable-next-line no-unused-vars
+  app.use((err, req, res, next) => {
+    const status = err && err.status ? err.status : 500;
+    if (res.headersSent) {
+      console.error('[app] error after response sent:', err && err.message);
+      return;
+    }
+    res.status(status).json({
+      type: 'error',
+      error: { type: 'upstream_error', message: (err && err.message) || 'internal error' },
+    });
+  });
+
+  return { app, registry, usageLogger };
+}
+
+module.exports = { createApp, parseCookies };

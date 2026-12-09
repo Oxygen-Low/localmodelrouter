@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Local Model Router — Client</title>
+  <link rel="stylesheet" href="/static/client.css" />
+</head>
+<body>
+  <header>
+    <h1>🌐 Local Model Router</h1>
+    <div class="status" id="conn-status">connecting…</div>
+  </header>
+
+  <main>
+    <!-- First-run connect -->
+    <section id="connect-view" class="card">
+      <h2>Connect to your router server</h2>
+      <p class="muted">Enter the address of the router this machine should talk to.</p>
+      <form id="connect-form">
+        <label>Server IP <input type="text" id="server-ip" placeholder="192.168.1.10" required /></label>
+        <label>Server port (optional) <input type="number" id="server-port" placeholder="8080" /></label>
+        <label>Username <input type="text" id="username" placeholder="alice" required /></label>
+        <label>API token <input type="password" id="api-key" placeholder="lmr_…" required /></label>
+        <button type="submit">Connect</button>
+      </form>
+    </section>
+
+    <!-- Main panel -->
+    <section id="main-view" class="hidden">
+      <div class="panel">
+        <h2>This node</h2>
+        <div class="info-grid">
+          <div><span class="lbl">Host IP</span><span id="host-ip" class="val"></span></div>
+          <div><span class="lbl">Host port</span><span id="host-port" class="val"></span></div>
+          <div><span class="lbl">Server</span><span id="server-url" class="val"></span></div>
+        </div>
+        <div class="share">
+          <label>Share this with others to host your models</label>
+          <div class="copy-row">
+            <code id="share-url"></code>
+            <button id="copy-url" type="button">Copy</button>
+          </div>
+          <div class="copy-row">
+            <code id="share-token"></code>
+            <button id="copy-token" type="button">Copy token</button>
+          </div>
+          <p class="muted small">Paste the URL + token on another machine's client, or point a tool at
+            <code>http://localhost:8090</code> to consume pooled models.</p>
+        </div>
+        <button id="logout-btn" class="secondary" type="button">Disconnect</button>
+      </div>
+
+      <div class="panel">
+        <h2>Local models <span class="muted small" id="detected-note"></span></h2>
+        <p class="muted small">Toggle which of your local models are accessible by others via the server.</p>
+        <div id="models-list"></div>
+      </div>
+
+      <div class="panel chat">
+        <h2>Chat (test pooled models)</h2>
+        <div id="chat-output"></div>
+        <form id="chat-form">
+          <select id="chat-model"></select>
+          <input type="text" id="chat-input" placeholder="Message…" autocomplete="off" required />
+          <button type="submit">Send</button>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/client.js"></script>
+</body>
+</html>

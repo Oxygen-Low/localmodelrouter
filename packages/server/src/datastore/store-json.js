@@ -1,0 +1,269 @@
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+/**
+ * JSON-file-backed DataStore.
+ *
+ * Holds everything (users, hosts, usage) in memory and persists on every
+ * mutation. Reads never hit disk. Storage is pluggable behind this class, so
+ * a later swap to SQLite only touches this file.
+ *
+ * Windows caveat: `fs.rename` over an existing file can throw EPERM/EBUSY.
+ * We write to a unique temp file then rename; on failure we remove the target
+ * and retry once.
+ */
+class JSONStore {
+  constructor(dataDir) {
+    this.dataDir = dataDir;
+    fs.mkdirSync(dataDir, { recursive: true });
+
+    this.users = {}; // username -> user
+    this.tokenIndex = new Map(); // tokenHash -> username
+    this.hosts = {}; // nodeId -> host
+    this.usage = []; // in-memory ring of usage entries
+    this.usageRingSize = 5000;
+
+    this.usersFile = path.join(dataDir, 'users.json');
+    this.hostsFile = path.join(dataDir, 'hosts.json');
+    this.usageFile = path.join(dataDir, 'usage.jsonl');
+
+    this._load();
+  }
+
+  // ---- persistence -------------------------------------------------------
+
+  _load() {
+    this.users = this._readJSON(this.usersFile, {});
+    this.hosts = this._readJSON(this.hostsFile, {});
+    this.usage = [];
+    this.tokenIndex = new Map();
+
+    for (const user of Object.values(this.users)) {
+      if (user.tokenHash) this.tokenIndex.set(user.tokenHash, user.username);
+    }
+
+    // Load prior usage log if present.
+    try {
+      const raw = fs.readFileSync(this.usageFile, 'utf8').trim();
+      if (raw) {
+        for (const line of raw.split('\n')) {
+          try {
+            this.usage.push(JSON.parse(line));
+          } catch {
+            /* skip malformed lines */
+          }
+        }
+      }
+    } catch {
+      /* no usage file yet */
+    }
+  }
+
+  _readJSON(file, fallback) {
+    try {
+      return JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch {
+      return fallback;
+    }
+  }
+
+  _writeJSON(file, value) {
+    this._atomicWrite(file, JSON.stringify(value, null, 2) + '\n');
+  }
+
+  _atomicWrite(file, contents) {
+    try {
+      const tmp = path.join(
+        this.dataDir,
+        `${path.basename(file)}.${process.pid}.${crypto.randomBytes(6).toString('hex')}`
+      );
+      fs.writeFileSync(tmp, contents);
+      try {
+        fs.renameSync(tmp, file);
+      } catch (err) {
+        if (err && (err.code === 'EPERM' || err.code === 'EBUSY' || err.code === 'EEXIST')) {
+          fs.rmSync(file, { force: true });
+          fs.renameSync(tmp, file);
+        } else {
+          throw err;
+        }
+      }
+    } catch (err) {
+      // Best-effort: keep in-memory state consistent even if disk write fails.
+      console.error(`[store] failed to write ${file}: ${err.message}`);
+    }
+  }
+
+  _persist() {
+    this._writeJSON(this.usersFile, this.users);
+    this._writeJSON(this.hostsFile, this.hosts);
+    fs.appendFileSync(this.usageFile, this.usage.map((u) => JSON.stringify(u) + '\n').join(''));
+  }
+
+  // ---- users / tokens ----------------------------------------------------
+
+  createUser({ username, passwordHash = null }) {
+    if (this.users[username]) {
+      const err = new Error('username already taken');
+      err.statusCode = 409;
+      throw err;
+    }
+    const token = this._mintToken();
+    const user = {
+      id: crypto.randomUUID(),
+      username,
+      passwordHash,
+      tokenHash: this._hashToken(token),
+      createdAt: new Date().toISOString(),
+    };
+    this.users[username] = user;
+    this.tokenIndex.set(user.tokenHash, username);
+    this._persist();
+    return { username, token };
+  }
+
+  getUserByToken(token) {
+    if (!token) return null;
+    const username = this.tokenIndex.get(this._hashToken(token));
+    if (!username) return null;
+    return this.users[username];
+  }
+
+  getUserByUsername(username) {
+    return this.users[username] || null;
+  }
+
+  resetToken(username) {
+    const user = this.users[username];
+    if (!user) return null;
+    const token = this._mintToken();
+    this.tokenIndex.delete(user.tokenHash);
+    user.tokenHash = this._hashToken(token);
+    this._persist();
+    return { username, token };
+  }
+
+  _mintToken() {
+    return `lmr_${crypto.randomBytes(24).toString('base64url')}`;
+  }
+
+  _hashToken(token) {
+    return crypto.createHash('sha256').update(token).digest('hex');
+  }
+
+  // ---- hosts / registry --------------------------------------------------
+
+  upsertHost(node) {
+    const existing = this.hosts[node.nodeId];
+    const host = {
+      id: existing ? existing.id : crypto.randomUUID(),
+      nodeId: node.nodeId,
+      host: node.host,
+      port: node.port,
+      token: node.token,
+      models: Array.isArray(node.models) ? node.models : [],
+      lastHeartbeat: new Date().toISOString(),
+      status: 'online',
+      registeredAt: existing ? existing.registeredAt : new Date().toISOString(),
+    };
+    this.hosts[node.nodeId] = host;
+    this._persist();
+    return host;
+  }
+
+  heartbeatHost(nodeId, { models } = {}) {
+    const host = this.hosts[nodeId];
+    if (!host) return null;
+    host.lastHeartbeat = new Date().toISOString();
+    if (Array.isArray(models)) host.models = models;
+    host.status = 'online';
+    this._persist();
+    return host;
+  }
+
+  deactivateHost(nodeId) {
+    const host = this.hosts[nodeId];
+    if (!host) return null;
+    host.status = 'offline';
+    this._persist();
+    return host;
+  }
+
+  deleteHost(nodeId) {
+    delete this.hosts[nodeId];
+    this._persist();
+  }
+
+  _now() {
+    return Date.now();
+  }
+
+  _isOnline(host, ttlMs) {
+    const last = Date.parse(host.lastHeartbeat) || 0;
+    return this._now() - last < ttlMs;
+  }
+
+  listHosts({ onlineOnly = false } = {}) {
+    const ttl = this.heartbeatTTL;
+    return Object.values(this.hosts)
+      .map((h) => ({
+        ...h,
+        status: this._isOnline(h, ttl) ? 'online' : 'offline',
+        lastSeen: h.lastHeartbeat,
+      }))
+      .filter((h) => !onlineOnly || h.status === 'online');
+  }
+
+  getHost(nodeId) {
+    const h = this.hosts[nodeId];
+    if (!h) return null;
+    return { ...h, status: this._isOnline(h, this.heartbeatTTL) ? 'online' : 'offline' };
+  }
+
+  pruneStale(maxSilenceMs) {
+    let removed = 0;
+    for (const [nodeId, host] of Object.entries(this.hosts)) {
+      const last = Date.parse(host.lastHeartbeat) || 0;
+      if (this._now() - last > maxSilenceMs) {
+        delete this.hosts[nodeId];
+        removed++;
+      }
+    }
+    if (removed) this._persist();
+    return removed;
+  }
+
+  // ---- usage -------------------------------------------------------------
+
+  logUsage(entry) {
+    const record = {
+      id: `log_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      timestamp: new Date().toISOString(),
+      ...entry,
+    };
+    this.usage.push(record);
+    if (this.usage.length > this.usageRingSize) {
+      this.usage.splice(0, this.usage.length - this.usageRingSize);
+    }
+    // Persist only the new line (append-only).
+    try {
+      fs.appendFileSync(this.usageFile, JSON.stringify(record) + '\n');
+    } catch (err) {
+      console.error(`[store] failed to append usage: ${err.message}`);
+    }
+    return record;
+  }
+
+  listUsage({ model, host, username, limit = 200 } = {}) {
+    let rows = this.usage;
+    if (model) rows = rows.filter((r) => r.model === model);
+    if (host) rows = rows.filter((r) => r.host === host);
+    if (username) rows = rows.filter((r) => r.username === username);
+    return rows.slice(-limit);
+  }
+}
+
+module.exports = { JSONStore };

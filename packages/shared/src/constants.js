@@ -1,0 +1,46 @@
+'use strict';
+
+// Shared constants for the Local Model Router.
+
+// Default ports / URLs.
+const DEFAULT_SERVER_PORT = 8080;
+const DEFAULT_CLIENT_PORT = 8090;
+const DEFAULT_OLLAMA_URL = 'http://localhost:11434';
+
+// Backend types a host can advertise.
+const BACKEND_OLLAMA = 'ollama';
+const BACKEND_UNSLOTH = 'unsloth';
+const BACKENDS = [BACKEND_OLLAMA, BACKEND_UNSLOTH];
+
+// Host contract endpoint (server -> host) and auth header name.
+const HOST_BACKEND_PATH = '/lmr/host';
+const AUTH_HEADER = 'Authorization';
+const BEARER_PREFIX = 'Bearer ';
+
+// API token format prefix, so tokens are easy to recognize in logs/UI.
+const TOKEN_PREFIX = 'lmr_';
+
+// Health / connectivity.
+const REACHABILITY_TIMEOUT_MS = 3000;
+const REACHABILITY_INTERVAL_MS = 30000;
+
+// Unsloth autodetect candidate ports.
+const UNSLOTH_CANDIDATE_PORTS = [8000, 8001, 5000, 1234, 3000, 8080];
+const UNSLOTH_PROBE_TIMEOUT_MS = 500;
+
+module.exports = {
+  DEFAULT_SERVER_PORT,
+  DEFAULT_CLIENT_PORT,
+  DEFAULT_OLLAMA_URL,
+  BACKEND_OLLAMA,
+  BACKEND_UNSLOTH,
+  BACKENDS,
+  HOST_BACKEND_PATH,
+  AUTH_HEADER,
+  BEARER_PREFIX,
+  TOKEN_PREFIX,
+  REACHABILITY_TIMEOUT_MS,
+  REACHABILITY_INTERVAL_MS,
+  UNSLOTH_CANDIDATE_PORTS,
+  UNSLOTH_PROBE_TIMEOUT_MS,
+};

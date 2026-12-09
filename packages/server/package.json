@@ -1,0 +1,14 @@
+{
+  "name": "@lmr/server",
+  "version": "0.1.0",
+  "private": true,
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js"
+  },
+  "dependencies": {
+    "@lmr/shared": "*",
+    "express": "^4.19.2"
+  },
+  "license": "MIT"
+}

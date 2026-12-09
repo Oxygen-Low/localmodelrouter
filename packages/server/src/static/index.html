@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Local Model Router — Server</title>
+  <link rel="stylesheet" href="/static/dashboard.css" />
+</head>
+<body>
+  <header>
+    <h1>🌐 Local Model Router</h1>
+    <div class="user">
+      <span id="user-badge" class="hidden"></span>
+      <button id="logout-btn" class="hidden">Logout</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- Login -->
+    <section id="login-view" class="card">
+      <h2>Sign in</h2>
+      <p class="muted">Enter your username and API token to view pooled models.</p>
+      <form id="login-form">
+        <label>Username <input type="text" id="login-username" autocomplete="username" required /></label>
+        <label>API token <input type="password" id="login-token" autocomplete="current-password" required /></label>
+        <button type="submit">Login</button>
+      </form>
+      <p class="muted small">No account? Ask whoever runs this router for a signup token.</p>
+    </section>
+
+    <!-- Dashboard -->
+    <section id="dashboard-view" class="hidden">
+      <div class="stats" id="stats"></div>
+
+      <h2>Models</h2>
+      <div class="table-wrap">
+        <table id="models-table">
+          <thead>
+            <tr><th>Model</th><th>Hosts</th><th>Status</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+
+      <h2>Hosts</h2>
+      <div class="table-wrap">
+        <table id="hosts-table">
+          <thead>
+            <tr><th>Host IP</th><th>Port</th><th>Models</th><th>Last seen</th><th>Status</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+
+      <h2>Usage — who used what</h2>
+      <div class="table-wrap">
+        <table id="usage-table">
+          <thead>
+            <tr>
+              <th>Time</th><th>User</th><th>Model</th><th>Host</th>
+              <th>Format</th><th>In</th><th>Out</th><th>Status</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/dashboard.js"></script>
+</body>
+</html>

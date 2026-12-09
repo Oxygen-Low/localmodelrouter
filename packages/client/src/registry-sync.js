@@ -1,0 +1,77 @@
+'use strict';
+
+/**
+ * Node-owned synchronization with the router server:
+ *  - registers this node (with the currently-hosted models) on startup
+ *  - heartbeats every ~15s with the live model list
+ *  - toggleModel() updates the local host map and re-registers
+ */
+class RegistrySync {
+  /**
+   * @param {object} opts
+   * @param {import('./server-client').ServerClient} opts.serverClient
+   * @param {Map} opts.modelMap  model -> { backend, backendUrl } (host backend's map)
+   * @param {() => object} opts.getConfig
+   * @param {(cfg) => void} opts.saveConfig
+   * @param {number} [heartbeatMs]
+   */
+  constructor({ serverClient, modelMap, getConfig, saveConfig, heartbeatMs = 15000 }) {
+    this.serverClient = serverClient;
+    this.modelMap = modelMap;
+    this.getConfig = getConfig;
+    this.saveConfig = saveConfig;
+    this.heartbeatMs = heartbeatMs;
+    this.heartbeat = null;
+    this.registered = false;
+  }
+
+  currentModels() {
+    return Array.from(this.modelMap.entries()).map(([model, info]) => ({ model, ...info }));
+  }
+
+  async register() {
+    const cfg = this.getConfig();
+    await this.serverClient.register({
+      host: cfg.hostIp,
+      port: cfg.hostPort,
+      models: this.currentModels(),
+    });
+    this.registered = true;
+  }
+
+  async toggleModel(model, backend, backendUrl, on) {
+    if (on) {
+      this.modelMap.set(model, { backend, backendUrl });
+    } else {
+      this.modelMap.delete(model);
+    }
+    // Persist the advertised model set so it survives restarts.
+    this.saveConfig(this.getConfig());
+    try {
+      await this.register();
+    } catch (err) {
+      console.error('[registry-sync] register failed:', err.message);
+    }
+  }
+
+  start() {
+    if (this.heartbeat) return;
+    this.heartbeat = setInterval(async () => {
+      try {
+        await this.serverClient.heartbeat(this.currentModels());
+      } catch (err) {
+        this.serverClient.lastError = err.message;
+      }
+    }, this.heartbeatMs);
+    this.heartbeat.unref();
+  }
+
+  stop() {
+    if (this.heartbeat) {
+      clearInterval(this.heartbeat);
+      this.heartbeat = null;
+    }
+  }
+}
+
+module.exports = { RegistrySync };

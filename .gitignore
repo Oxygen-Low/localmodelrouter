@@ -1,0 +1,16 @@
+# Dependencies
+node_modules/
+
+# Server data (users, hosts, usage logs) — machine-specific, never commit
+packages/server/data/
+
+# Client local config (server IP, token) — machine-specific
+*.local.json
+!*.example.local.json
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.log
+.idea/
+.vscode/
