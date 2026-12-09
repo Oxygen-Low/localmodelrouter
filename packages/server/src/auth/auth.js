@@ -38,17 +38,30 @@ function signValue(value, secret) {
 
 function verifyValue(signed, secret) {
   if (!signed || typeof signed !== 'string') return null;
-  const parts = signed.split('.');
-  if (parts.length !== 3) return null;
-  const [timestamp, value, sig] = parts;
-  const payload = `${timestamp}.${value}`;
-  const expected = crypto
-    .createHmac('sha256', secret)
-    .update(payload)
-    .digest('hex');
+  // Format: <timestamp>.<value>.<sig>. The value (a username) may itself
+  // contain dots, so split from the right: the signature is the last dot
+  // segment, the timestamp is the first segment of the remainder.
+  const lastDot = signed.lastIndexOf('.');
+  if (lastDot === -1) return null;
+  const sig = signed.slice(lastDot + 1);
+  const head = signed.slice(0, lastDot);
+  const firstDot = head.indexOf('.');
+  if (firstDot === -1) return null;
+  const timestamp = head.slice(0, firstDot);
+  const value = head.slice(firstDot + 1);
+  if (!/^\d+$/.test(timestamp)) return null;
   // Reject if the signature is older than 30 days (stale session guard).
   if (Date.now() - Number(timestamp) > 30 * 24 * 60 * 60 * 1000) return null;
-  if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
+  const expected = crypto
+    .createHmac('sha256', secret)
+    .update(`${timestamp}.${value}`)
+    .digest('hex');
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expected);
+  // Guard against timingSafeEqual throwing on mismatched lengths (RangeError),
+  // which would otherwise surface as a noisy 500 instead of a clean 401.
+  if (sigBuf.length !== expBuf.length) return null;
+  if (!crypto.timingSafeEqual(sigBuf, expBuf)) return null;
   return value;
 }
 

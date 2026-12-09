@@ -125,7 +125,14 @@ class ServerClient {
       } catch {
         parsed = null;
       }
-      const err = new Error((parsed && (parsed.error || parsed.error?.message)) || `upstream ${res.status}`);
+      let errMsg = `upstream ${res.status}`;
+      if (parsed && parsed.error) {
+        errMsg =
+          typeof parsed.error === 'string'
+            ? parsed.error
+            : parsed.error.message || parsed.error.type || errMsg;
+      }
+      const err = new Error(errMsg);
       err.status = res.status;
       err.body = parsed || text;
       throw err;

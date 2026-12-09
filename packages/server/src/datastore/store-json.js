@@ -45,16 +45,25 @@ class JSONStore {
       if (user.tokenHash) this.tokenIndex.set(user.tokenHash, user.username);
     }
 
-    // Load prior usage log if present.
+    // Load prior usage log if present. Capped to the in-memory ring size so
+    // an unbounded append-only file can't load the entire history into memory
+    // on restart. Records are deduped by id (keeping the last occurrence) to
+    // self-heal any duplicates left behind by the pre-fix _persist() re-append.
     try {
-      const raw = fs.readFileSync(this.usageFile, 'utf8').trim();
-      if (raw) {
-        for (const line of raw.split('\n')) {
-          try {
-            this.usage.push(JSON.parse(line));
-          } catch {
-            /* skip malformed lines */
+      const raw = fs.readFileSync(this.usageFile, 'utf8');
+      const lines = raw.split('\n').filter((l) => l.trim());
+      const recent = lines.slice(-this.usageRingSize);
+      const seen = new Set();
+      for (const line of recent) {
+        try {
+          const rec = JSON.parse(line);
+          if (rec && typeof rec.id === 'string') {
+            if (seen.has(rec.id)) continue;
+            seen.add(rec.id);
           }
+          this.usage.push(rec);
+        } catch {
+          /* skip malformed lines */
         }
       }
     } catch {
@@ -100,7 +109,10 @@ class JSONStore {
   _persist() {
     this._writeJSON(this.usersFile, this.users);
     this._writeJSON(this.hostsFile, this.hosts);
-    fs.appendFileSync(this.usageFile, this.usage.map((u) => JSON.stringify(u) + '\n').join(''));
+    // Usage is intentionally NOT persisted here: it is append-only and each
+    // record is written once by logUsage(). Re-appending the whole in-memory
+    // array here would duplicate every record on each unrelated mutation
+    // (heartbeat, host update, signup), since _persist() fires on every change.
   }
 
   // ---- users / tokens ----------------------------------------------------

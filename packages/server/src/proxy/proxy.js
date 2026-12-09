@@ -81,7 +81,8 @@ function createHandler({ format, registry, usageLogger, proxyTimeoutMs }) {
         const { usage } = await forwardToHost(host, host.token, openAIRequest, {
           signal: controller.signal,
           onChunk: (chunk) => {
-            for (const evt of openAIChunkToAnthropicEvents(chunk)) res.write(sseData(evt));
+            const streamState = {};
+            for (const evt of openAIChunkToAnthropicEvents(chunk, streamState)) res.write(sseData(evt));
           },
         });
         done = true;

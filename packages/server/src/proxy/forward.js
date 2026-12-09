@@ -74,8 +74,12 @@ async function forwardToHost(host, token, request, opts = {}) {
         continue;
       }
       if (chunk.usage) {
-        usage.prompt_tokens = (chunk.usage.prompt_tokens || 0) + usage.prompt_tokens;
-        usage.completion_tokens = (chunk.usage.completion_tokens || 0) + usage.completion_tokens;
+        // Use the most recent usage value rather than summing across chunks.
+        // OpenAI-compatible hosts typically include usage only on the final
+        // chunk, but some emit it on every chunk as a running total; taking
+        // the last value yields the correct total in both cases.
+        usage.prompt_tokens = chunk.usage.prompt_tokens || 0;
+        usage.completion_tokens = chunk.usage.completion_tokens || 0;
       }
       if (opts.onChunk) opts.onChunk(chunk);
     }

@@ -139,7 +139,10 @@ function mapFinishReason(reason) {
 
 // ---- OpenAI -> Anthropic (streaming) ------------------------------------
 
-// Build the opening Anthropic events for a streaming response.
+// Build the opening Anthropic events for a streaming response. The text block
+// (index 0) is always opened here; the tool_use block (index 1) is opened
+// lazily in openAIChunkToAnthropicEvents only when the first tool_call delta
+// arrives, so tool-less responses never advertise an empty tool_use block.
 function anthropicStreamOpeners(openAIChunk) {
   const msgId = `msg_${openAIChunk.id || Math.random().toString(36).slice(2)}`;
   return [
@@ -160,16 +163,14 @@ function anthropicStreamOpeners(openAIChunk) {
       index: 0,
       content_block: { type: 'text', text: '' },
     },
-    {
-      type: 'content_block_start',
-      index: 1,
-      content_block: { type: 'tool_use', id: `toolu_${Math.random().toString(36).slice(2)}`, name: '' },
-    },
   ];
 }
 
 // Convert a single OpenAI completion chunk to Anthropic SSE events.
-function openAIChunkToAnthropicEvents(chunk) {
+// `state` persists across chunks for this one response: it tracks whether the
+// tool_use block (index 1) has been opened so its closing content_block_stop
+// is only emitted when it was actually opened.
+function openAIChunkToAnthropicEvents(chunk, state = {}) {
   const choice = chunk.choices[0];
   if (!choice) return [];
   const delta = choice.delta || {};
@@ -181,7 +182,15 @@ function openAIChunkToAnthropicEvents(chunk) {
   if (delta.tool_calls && delta.tool_calls.length) {
     for (const tc of delta.tool_calls) {
       const idx = 1;
-      if (tc.id) events.push({ type: 'content_block_start', index: idx, content_block: { type: 'tool_use', id: tc.id, name: '' } });
+      if (!state.toolOpened) {
+        const id = tc.id || `toolu_${Math.random().toString(36).slice(2)}`;
+        events.push({
+          type: 'content_block_start',
+          index: idx,
+          content_block: { type: 'tool_use', id, name: tc.function?.name || '' },
+        });
+        state.toolOpened = true;
+      }
       events.push({
         type: 'content_block_delta',
         index: idx,
@@ -198,7 +207,7 @@ function openAIChunkToAnthropicEvents(chunk) {
   }
   if (choice.finish_reason) {
     events.push({ type: 'content_block_stop', index: 0 });
-    events.push({ type: 'content_block_stop', index: 1 });
+    if (state.toolOpened) events.push({ type: 'content_block_stop', index: 1 });
     events.push({
       type: 'message_delta',
       delta: { stop_reason: mapFinishReason(choice.finish_reason), stop_sequence: null },
