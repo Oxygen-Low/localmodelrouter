@@ -1,6 +1,6 @@
 'use strict';
 
-const { loadConfig, saveConfig, detectLocalIp, generateNodeId } = require('./config');
+const { loadConfig, saveConfig, detectLocalIp, localAddressFor, generateNodeId } = require('./config');
 const { ServerClient } = require('./server-client');
 const { RegistrySync } = require('./registry-sync');
 const { createHostBackend } = require('./host-backend');
@@ -13,7 +13,12 @@ const { REACHABILITY_INTERVAL_MS, DEFAULT_CLIENT_PORT, createAutoUpdater } = req
 
 function main() {
   let cfg = loadConfig();
-  if (!cfg.hostIp) cfg.hostIp = detectLocalIp();
+  // Advertise an address the router can reach. Machines often have several
+  // IPv4 addresses (Hyper-V, WSL, VirtualBox, VPNs), so prefer the interface
+  // on the router's subnet and re-point a stale auto-detected address.
+  const onServerSubnet = cfg.serverIp ? localAddressFor(cfg.serverIp) : null;
+  if (!cfg.hostIp) cfg.hostIp = onServerSubnet || detectLocalIp();
+  else if (onServerSubnet && onServerSubnet !== cfg.hostIp) cfg.hostIp = onServerSubnet;
 
   const modelMap = new Map();
   // Restore models the user chose to host in a previous run, so a restart

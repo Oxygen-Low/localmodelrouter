@@ -3,7 +3,7 @@
 const path = require('path');
 const express = require('express');
 const { sendStaticFile } = require('@lmr/shared');
-const { generateNodeId } = require('./config');
+const { generateNodeId, localAddressFor } = require('./config');
 
 function asyncHandler(fn) {
   return (req, res, next) => {
@@ -93,6 +93,10 @@ function createApp({ config, saveConfig, serverClient, modelMap, registrySync, a
       nodeId: nextNodeId,
       username: nextUsername,
     };
+    // The router address may have changed: advertise the local interface on
+    // its subnet so the router can reach this host's backend.
+    const onServerSubnet = localAddressFor(next.serverIp);
+    if (onServerSubnet) next.hostIp = onServerSubnet;
 
     // Drop the stale registration for the previous identity (best effort).
     if (existing.nodeId && !keepNodeId) {

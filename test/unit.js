@@ -364,6 +364,28 @@ async function main() {
     }
   });
 
+  console.log('Client address detection');
+  await test('prefers the interface on the router subnet over virtual adapters', () => {
+    const { detectLocalIp, localAddressFor } = require('../packages/client/src/config');
+    const interfaces = {
+      'vEthernet (Default Switch)': [
+        { family: 'IPv4', address: '192.168.128.1', netmask: '255.255.255.240', internal: false },
+      ],
+      Ethernet: [
+        { family: 'IPv4', address: '192.168.1.116', netmask: '255.255.255.0', internal: false },
+      ],
+      'Loopback Pseudo-Interface 1': [
+        { family: 'IPv4', address: '127.0.0.1', netmask: '255.0.0.0', internal: true },
+      ],
+    };
+    assert.strictEqual(localAddressFor('192.168.1.175', interfaces), '192.168.1.116');
+    assert.strictEqual(localAddressFor('192.168.128.5', interfaces), '192.168.128.1');
+    assert.strictEqual(localAddressFor('10.0.0.1', interfaces), null);
+    assert.strictEqual(detectLocalIp('192.168.1.175', interfaces), '192.168.1.116');
+    // Without a matching router subnet, physical adapters win over virtual ones.
+    assert.strictEqual(detectLocalIp('10.0.0.1', interfaces), '192.168.1.116');
+  });
+
   console.log('Server factory reset');
   await test('resolveDataDir honors LMR_DATA_DIR and falls back to the home data dir', () => {
     assert.strictEqual(resolveDataDir({ LMR_DATA_DIR: path.join('custom', 'dir') }), path.join('custom', 'dir'));
