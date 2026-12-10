@@ -110,14 +110,47 @@ els.signupForm.addEventListener('submit', async (e) => {
   }
 });
 
-els.copyApiKey.addEventListener('click', async () => {
-  try {
-    await navigator.clipboard.writeText(els.newApiKey.textContent);
-    els.copyApiKey.textContent = 'Copied';
-    setTimeout(() => { els.copyApiKey.textContent = 'Copy'; }, 1500);
-  } catch {
-    /* clipboard unavailable — the key is visible and selectable */
+async function copyText(text) {
+  // navigator.clipboard only exists in secure contexts (HTTPS or localhost).
+  // The dashboard is usually opened over plain HTTP on a LAN address, so fall
+  // back to the legacy execCommand approach there.
+  if (navigator.clipboard && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      /* fall through to the legacy path */
+    }
   }
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.setAttribute('readonly', '');
+  area.style.position = 'fixed';
+  area.style.top = '-1000px';
+  document.body.appendChild(area);
+  area.select();
+  let ok = false;
+  try {
+    ok = document.execCommand('copy');
+  } catch {
+    ok = false;
+  }
+  area.remove();
+  return ok;
+}
+
+els.copyApiKey.addEventListener('click', async () => {
+  const ok = await copyText(els.newApiKey.textContent);
+  if (!ok) {
+    // Select the key so the user can copy it manually.
+    const range = document.createRange();
+    range.selectNodeContents(els.newApiKey);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
+  els.copyApiKey.textContent = ok ? 'Copied' : 'Press Ctrl+C';
+  setTimeout(() => { els.copyApiKey.textContent = 'Copy'; }, 1500);
 });
 
 els.gotoLogin.addEventListener('click', () => showTab('login'));

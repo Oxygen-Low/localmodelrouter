@@ -105,14 +105,40 @@ els.logoutBtn.addEventListener('click', async () => {
 
 // ---- Copy ----------------------------------------------------------------
 
-els.copyUrl.addEventListener('click', () => copyText(els.shareUrl.textContent));
-els.copyToken.addEventListener('click', () => copyText(els.shareToken.textContent));
+els.copyUrl.addEventListener('click', () => copyText(els.copyUrl, els.shareUrl.textContent));
+els.copyToken.addEventListener('click', () => copyText(els.copyToken, els.shareToken.textContent));
 
-async function copyText(text) {
-  try {
-    await navigator.clipboard.writeText(text);
-  } catch {
-    /* clipboard unavailable — ignore */
+async function copyText(button, text) {
+  // navigator.clipboard only exists in secure contexts (HTTPS or localhost);
+  // fall back to the legacy execCommand approach on plain-HTTP LAN addresses.
+  let ok = false;
+  if (navigator.clipboard && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    } catch {
+      /* fall through to the legacy path */
+    }
+  }
+  if (!ok) {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.top = '-1000px';
+    document.body.appendChild(area);
+    area.select();
+    try {
+      ok = document.execCommand('copy');
+    } catch {
+      ok = false;
+    }
+    area.remove();
+  }
+  if (ok && button) {
+    const label = button.textContent;
+    button.textContent = 'Copied';
+    setTimeout(() => { button.textContent = label; }, 1500);
   }
 }
 
