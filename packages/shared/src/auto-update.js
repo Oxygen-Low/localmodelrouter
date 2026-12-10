@@ -5,8 +5,9 @@
 // Each process (server or client) creates one updater and calls start(). Every
 // intervalMs it runs `git fetch` and compares local HEAD against the remote
 // branch. When the remote has advanced past the local HEAD the process closes
-// itself, pulls the update, runs `npm install`, and restarts a fresh detached
-// copy of itself — no separate supervisor needed.
+// itself, pulls the update, runs `npm install`, and restarts a fresh copy of
+// itself — in the same terminal when it was started from one, detached in the
+// background otherwise. No separate supervisor needed.
 //
 // Safety rules (these matter — an earlier version could restart itself
 // forever and open a new console window on every pass):
@@ -31,7 +32,7 @@ const { execFileSync, spawnSync, spawn } = require('child_process');
 
 const DEFAULT_REMOTE = process.env.LMR_AUTO_UPDATE_REMOTE || 'origin';
 const DEFAULT_BRANCH = 'main';
-const DEFAULT_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
+const DEFAULT_INTERVAL_MS = 60 * 1000; // 1 minute
 const ENV_MIN_INTERVAL_MS = 5000;
 const LOCK_TIMEOUT_MS = 5 * 60 * 1000;
 const LOCK_POLL_MS = 2000;
@@ -274,7 +275,7 @@ function clearFailure(repoRoot) {
  * @param {function((() => void)=)?} opts.onClose stop the app; invoke the passed
  *        callback once fully closed so the updater can restart
  * @param {string} [opts.cwd] repo root (auto-discovered if omitted)
- * @param {number} [opts.intervalMs] default 5 minutes
+ * @param {number} [opts.intervalMs] default 1 minute
  * @param {string} [opts.branch] branch to track (detected if omitted)
  * @param {string} [opts.logFile] alternate log file (for tests)
  */
@@ -315,17 +316,21 @@ function createAutoUpdater({ scriptPath, onClose, cwd, intervalMs, branch: reque
   let timer = null;
 
   function spawnSelf(targetSha) {
+    // If this process is attached to a terminal, keep the restarted copy in that
+    // same terminal (inherit stdio, stay in the foreground). If it was started in
+    // the background, restart detached so it keeps running without a console.
+    const inTerminal = Boolean(process.stdout.isTTY);
     try {
       const child = spawn(process.execPath, [entryPath, ...process.argv.slice(2)], {
-        detached: true,
-        stdio: 'ignore',
+        detached: !inTerminal,
+        stdio: inTerminal ? 'inherit' : 'ignore',
         cwd: repoRoot,
-        windowsHide: true, // no console window on Windows
+        windowsHide: !inTerminal, // no console window for detached restarts on Windows
         env: { ...process.env, [RESTART_ENV]: targetSha },
       });
       child.on('error', (err) => log(`[auto-update] restarted child failed: ${err.message}`));
       child.unref();
-      log(`[auto-update] restarted as pid ${child.pid}`);
+      log(`[auto-update] restarted as pid ${child.pid}${inTerminal ? ' in this terminal' : ''}`);
     } catch (err) {
       log(`[auto-update] failed to restart: ${err.message}`);
     }
