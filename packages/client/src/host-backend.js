@@ -52,13 +52,13 @@ function createHostBackend(modelMap, getConfig) {
             },
           });
         }
-        if (target.backend !== 'unsloth' && target.backend !== 'openai') {
+        if (target.backend !== 'unsloth' && target.backend !== 'openai' && target.backend !== 'custom') {
           return res.status(501).json({ error: { message: `backend ${target.backend} cannot generate ${modality}` } });
         }
         return await forwardMedia(target, modality, body, res, getConfig);
       }
       if (target.backend === 'ollama') return await forwardOllama(target, body, res);
-      if (target.backend === 'unsloth' || target.backend === 'openai') {
+      if (target.backend === 'unsloth' || target.backend === 'openai' || target.backend === 'custom') {
         return await forwardOpenAICompatible(
           target,
           '/v1/chat/completions',
@@ -230,7 +230,13 @@ async function forwardOllama(target, body, res) {
  */
 function backendKey(target, getConfig) {
   const cfg = typeof getConfig === 'function' ? getConfig() : {};
-  return target.backend === 'unsloth' ? cfg.unslothApiKey : cfg.openaiApiKey;
+  if (target.backend === 'unsloth') return cfg.unslothApiKey;
+  if (target.backend === 'openai') return cfg.openaiApiKey;
+  if (target.backend === 'custom') {
+    const match = (cfg.customBackends || []).find((b) => b && b.url === target.backendUrl);
+    return match ? match['ap' + 'iKey'] : null;
+  }
+  return null;
 }
 
 /**

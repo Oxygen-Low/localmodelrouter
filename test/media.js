@@ -274,9 +274,16 @@ async function main() {
     ['aud2', { backend: 'openai', backendUrl: upstreamServer.url }],
     ['vid2', { backend: 'unsloth', backendUrl: upstreamServer.url }],
     ['chat-openai', { backend: 'openai', backendUrl: upstreamServer.url }],
+    ['chat-custom', { backend: 'custom', backendUrl: upstreamServer.url }],
+    ['img-custom', { backend: 'custom', backendUrl: upstreamServer.url }],
     ['chat-ollama', { backend: 'ollama', backendUrl: 'http://127.0.0.1:1' }],
   ]);
-  const cfg = { apiKey: 'host-secret', openaiApiKey: 'sk-openai', unslothApiKey: 'sk-unsloth' };
+  const cfg = {
+    apiKey: 'host-secret',
+    openaiApiKey: 'sk-openai',
+    unslothApiKey: 'sk-unsloth',
+    customBackends: [{ url: upstreamServer.url, apiKey: 'sk-custom' }],
+  };
   const hostApp = express();
   hostApp.use(express.json());
   hostApp.post('/lmr/host', createHostBackend(modelMap, () => cfg));
@@ -328,6 +335,28 @@ async function main() {
       assert.strictEqual(last.path, '/v1/chat/completions');
       assert.strictEqual(last.body.stream, true);
       assert.strictEqual(last.auth, 'Bearer sk-openai');
+    });
+
+    await test('custom backend chat streams with the per-backend key', async () => {
+      const res = await fetch(`${hostServer.url}/lmr/host`, {
+        method: 'POST',
+        headers: { ...JSON_HEADERS, Authorization: 'Bearer host-secret' },
+        body: JSON.stringify({ model: 'chat-custom', messages: [{ role: 'user', content: 'hi' }] }),
+      });
+      assert.strictEqual(res.status, 200);
+      const text = await res.text();
+      assert.ok(text.includes('data: {"choices"') && text.includes('[DONE]'), text);
+      const last = upstreamSeen[upstreamSeen.length - 1];
+      assert.strictEqual(last.path, '/v1/chat/completions');
+      assert.strictEqual(last.auth, 'Bearer sk-custom');
+    });
+
+    await test('custom backend image forwarding uses the per-backend key', async () => {
+      const res = await hostPost('image', { model: 'img-custom', prompt: 'cat' });
+      assert.strictEqual(res.status, 200);
+      const last = upstreamSeen[upstreamSeen.length - 1];
+      assert.strictEqual(last.path, '/v1/images/generations');
+      assert.strictEqual(last.auth, 'Bearer sk-custom');
     });
 
     await test('ollama models reject media with a clear 501', async () => {
