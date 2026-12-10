@@ -356,6 +356,7 @@ function addAssistantBubble() {
     bubble,
     reasoning,
     label,
+    reasoningText,
     reasoningNode,
     answer,
     reasoningStartedAt: null,
@@ -367,16 +368,25 @@ function startReasoning(turn) {
   if (turn.reasoningStartedAt != null) return;
   turn.reasoningStartedAt = performance.now();
   turn.reasoning.classList.remove('hidden');
+  turn.reasoningText.classList.add('streaming');
   turn.label.classList.add('streaming');
 }
 
 function finishReasoning(turn, { collapse = true } = {}) {
   if (turn.reasoningStartedAt == null || turn.reasoningDone) return;
   turn.reasoningDone = true;
+  turn.reasoningText.classList.remove('streaming');
   turn.label.classList.remove('streaming');
   const seconds = ((performance.now() - turn.reasoningStartedAt) / 1000).toFixed(1);
   turn.label.textContent = `Reasoning · ${seconds}s`;
   if (collapse) turn.reasoning.open = false;
+}
+
+// Keep the reasoning box pinned to its newest text while it streams, unless
+// the user scrolled up to read earlier reasoning.
+function followReasoning(turn) {
+  const el = turn.reasoningText;
+  if (el.scrollHeight - el.scrollTop - el.clientHeight < 40) el.scrollTop = el.scrollHeight;
 }
 
 function resetChat() {
