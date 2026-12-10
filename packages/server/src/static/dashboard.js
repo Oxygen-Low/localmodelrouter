@@ -254,16 +254,8 @@ function renderUsage(logs, active = []) {
   }
 }
 
-// Status label for an in-flight request: media says "generating…", a streamed
-// chat says "streaming…", a non-streaming chat says "generating…".
-function activeStatusLabel(req) {
-  const media = req.format === 'image' || req.format === 'audio' || req.format === 'video';
-  if (media) return 'generating…';
-  return req.stream ? 'streaming…' : 'generating…';
-}
-
-// One in-flight row. The spinner sits to the right of the status text, inside
-// the Status cell, and spins (via CSS) until the next poll drops the row.
+// One in-flight row. The spinner is the whole Status cell and spins (via CSS)
+// until the next poll drops the row.
 function activeRow(req) {
   const tr = document.createElement('tr');
   tr.className = 'active-request';
@@ -275,7 +267,7 @@ function activeRow(req) {
     <td>${escapeHtml(req.usage || 'n/a')}</td>
     <td>n/a</td>
     <td>n/a</td>
-    <td class="active-status">${escapeHtml(activeStatusLabel(req))}${spinnerHtml()}</td>`;
+    <td class="active-status">${spinnerHtml()}</td>`;
   return tr;
 }
 
