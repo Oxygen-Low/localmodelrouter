@@ -7,7 +7,9 @@
 // branch. When the remote has advanced past the local HEAD the process closes
 // itself, pulls the update, runs `npm install`, and restarts a fresh copy of
 // itself — in the same terminal when it was started from one, detached in the
-// background otherwise. No separate supervisor needed.
+// background otherwise. On Windows the previous process stays alive as a thin
+// supervisor of the restarted copy in a terminal, because a non-detached child
+// would otherwise be killed when its parent exits.
 //
 // Safety rules (these matter — an earlier version could restart itself
 // forever and open a new console window on every pass):
@@ -317,48 +319,31 @@ function createAutoUpdater({ scriptPath, onClose, cwd, intervalMs, branch: reque
 
   function spawnSelf(targetSha) {
     // If this process is attached to a terminal, keep the restarted copy in that
-    // same terminal (inherit stdio, stay in the foreground). If it was started in
-    // the background, restart detached so it keeps running without a console.
+    // same terminal (inherit stdio). If it was started in the background, restart
+    // detached so it keeps running without a console.
     //
-    // Windows is the exception: there a child that is not detached is terminated
-    // as soon as its parent exits, so the restarted copy must always be detached
-    // (even in a terminal). A detached process cannot use the parent's terminal,
-    // so its output is redirected to restart.log instead of being lost.
+    // Windows cannot do both: a child that is not detached is terminated the
+    // moment its parent exits. In a terminal we therefore stay alive as a thin
+    // supervisor of the child (see restart()), so the child keeps the terminal;
+    // in the background we detach and exit.
     const inTerminal = Boolean(process.stdout.isTTY);
-    const mustDetach = !inTerminal || process.platform === 'win32';
-    let stdio = inTerminal && !mustDetach ? 'inherit' : 'ignore';
-    let logFd = null;
-    let outputFile = null;
-    if (inTerminal && mustDetach) {
-      outputFile = path.join(repoRoot, '.localmodelrouter', 'restart.log');
-      try {
-        fs.mkdirSync(path.dirname(outputFile), { recursive: true });
-        logFd = fs.openSync(outputFile, 'a');
-        stdio = ['ignore', logFd, logFd];
-      } catch {
-        outputFile = null;
-        stdio = 'ignore';
-      }
-    }
+    const supervise = inTerminal && process.platform === 'win32';
+    const detached = !inTerminal;
     try {
       const child = spawn(process.execPath, [entryPath, ...process.argv.slice(2)], {
-        detached: mustDetach,
-        stdio,
+        detached,
+        stdio: inTerminal ? 'inherit' : 'ignore',
         cwd: repoRoot,
-        windowsHide: mustDetach, // no console window for detached restarts on Windows
+        windowsHide: detached, // no console window for detached restarts on Windows
         env: { ...process.env, [RESTART_ENV]: targetSha },
       });
       child.on('error', (err) => log(`[auto-update] restarted child failed: ${err.message}`));
-      child.unref();
-      const where = inTerminal && !mustDetach ? ' in this terminal' : '';
-      const output = outputFile ? ` (output: ${outputFile})` : '';
-      log(`[auto-update] restarted as pid ${child.pid}${where}${output}`);
+      if (detached) child.unref();
+      log(`[auto-update] restarted as pid ${child.pid}${inTerminal ? ' in this terminal' : ''}`);
+      return { child, supervise };
     } catch (err) {
       log(`[auto-update] failed to restart: ${err.message}`);
-    } finally {
-      if (logFd !== null) {
-        try { fs.closeSync(logFd); } catch { /* the child has its own copy */ }
-      }
+      return null;
     }
   }
 
@@ -374,7 +359,19 @@ function createAutoUpdater({ scriptPath, onClose, cwd, intervalMs, branch: reque
     const exitNow = () => {
       if (exited) return;
       exited = true;
-      spawnSelf(targetSha);
+      const spawned = spawnSelf(targetSha);
+      if (spawned && spawned.supervise) {
+        // Exiting now would kill the child on Windows. Stay alive as a thin
+        // supervisor and hand the terminal (including Ctrl+C) to the child.
+        process.removeAllListeners('SIGINT');
+        process.removeAllListeners('SIGTERM');
+        process.on('SIGINT', () => {});
+        process.on('SIGTERM', () => {});
+        spawned.child.on('exit', (code) => process.exit(code == null ? 0 : code));
+        // A failed spawn emits 'error' but never 'exit'; don't hang forever.
+        spawned.child.on('error', () => process.exit(1));
+        return;
+      }
       process.exit(0);
     };
     if (typeof onClose === 'function') {
