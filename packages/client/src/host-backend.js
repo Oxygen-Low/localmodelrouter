@@ -231,8 +231,11 @@ async function forwardOllama(target, body, res) {
  */
 function backendKey(target, getConfig) {
   const cfg = typeof getConfig === 'function' ? getConfig() : {};
-  if (target.backend === 'unsloth') return cfg.unslothApiKey;
-  if (target.backend === 'openai') return cfg.openaiApiKey;
+  // Never forward the router's own token to an upstream: it is not an Unsloth
+  // key, and Unsloth answers 401 "Invalid token payload" for it.
+  const notRouterToken = (value) => (value && value !== cfg.apiKey ? value : null);
+  if (target.backend === 'unsloth') return notRouterToken(cfg.unslothApiKey);
+  if (target.backend === 'openai') return notRouterToken(cfg.openaiApiKey);
   if (target.backend === 'custom') {
     // The stored config keeps the URL as the user entered it; models carry the
     // normalized backendUrl from the probe. Compare canonical forms so a

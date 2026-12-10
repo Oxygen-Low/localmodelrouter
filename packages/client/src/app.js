@@ -19,6 +19,15 @@ function sanitizeBackend(b) {
   return { url: b.url, name: b.name || null, keySet: !!b[bearerKey] };
 }
 
+// The router API token (lmr_...) is not an upstream key. A pasted or
+// browser-autofilled token in the Unsloth/OpenAI key field used to be stored,
+// and Unsloth then answered every request with 401 "Invalid token payload".
+// Refuse to save it, and treat an already-stored copy as unset so the UI asks
+// for the real key instead of forwarding the router token.
+function routerTokenReused(value, cfg) {
+  return !!value && !!cfg && !!cfg.apiKey && value === cfg.apiKey;
+}
+
 // Replace the custom-backend list, preserving a stored token when the UI
 // leaves the key blank (matching the Unsloth key field). Dedupes by URL.
 function mergeCustomBackends(existing, incoming) {
@@ -83,8 +92,9 @@ function createApp({ config, saveConfig, serverClient, modelMap, registrySync, a
       username: cfg.username,
       ollamaUrl: cfg.ollamaUrl,
       unslothUrl: cfg.unslothUrl,
-      hasUnslothApiKey: !!cfg.unslothApiKey,
-      hasOpenaiApiKey: !!cfg.openaiApiKey,
+      hasUnslothApiKey: !!cfg.unslothApiKey && !routerTokenReused(cfg.unslothApiKey, cfg),
+      unslothKeyConflict: routerTokenReused(cfg.unslothApiKey, cfg),
+      hasOpenaiApiKey: !!cfg.openaiApiKey && !routerTokenReused(cfg.openaiApiKey, cfg),
       customBackends: (cfg.customBackends || []).map(sanitizeBackend).filter(Boolean),
       detectedModels: autodetect.detected,
       hostedModels: registrySync.currentModels(),
@@ -166,8 +176,25 @@ function createApp({ config, saveConfig, serverClient, modelMap, registrySync, a
     const next = { ...config() };
     if (typeof ollamaUrl === 'string' && ollamaUrl.trim()) next.ollamaUrl = ollamaUrl.trim();
     if (typeof unslothUrl === 'string') next.unslothUrl = unslothUrl.trim() || null;
-    if (typeof unslothApiKey === 'string' && unslothApiKey.trim()) next.unslothApiKey = unslothApiKey.trim();
-    if (typeof openaiApiKey === 'string' && openaiApiKey.trim()) next.openaiApiKey = openaiApiKey.trim();
+    if (typeof unslothApiKey === 'string' && unslothApiKey.trim()) {
+      if (routerTokenReused(unslothApiKey.trim(), next)) {
+        return res.status(400).json({
+          error: {
+            message:
+              'That is the router API token, not the Unsloth key. Copy the key from Unsloth Studio → Settings → API.',
+          },
+        });
+      }
+      next.unslothApiKey = unslothApiKey.trim();
+    }
+    if (typeof openaiApiKey === 'string' && openaiApiKey.trim()) {
+      if (routerTokenReused(openaiApiKey.trim(), next)) {
+        return res.status(400).json({
+          error: { message: 'That is the router API token, not an OpenAI-compatible API key.' },
+        });
+      }
+      next.openaiApiKey = openaiApiKey.trim();
+    }
     if (Array.isArray(customBackends)) {
       next.customBackends = mergeCustomBackends(next.customBackends, customBackends);
     }

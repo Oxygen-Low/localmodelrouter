@@ -245,21 +245,28 @@ async function copyText(button, text) {
 
 // Persist Ollama/Unsloth/custom-server settings, then re-probe. Custom servers
 // are saved as soon as they are added or removed, so a page refresh never
-// loses the list.
-async function saveLocalConfig() {
+// loses the list. Those implicit saves skip the key inputs: sending them
+// re-saved whatever the browser had autofilled into a field the user was not
+// editing (that is how the router token once overwrote the Unsloth key).
+async function saveLocalConfig({ includeSecrets = true } = {}) {
   const body = {
     ollamaUrl: els.ollamaUrl.value.trim(),
     unslothUrl: els.unslothUrl.value.trim(),
     customBackends,
   };
-  const key = els.unslothKey.value.trim();
-  if (key) body.unslothApiKey = key;
-  const openaiKey = els.openaiKey.value.trim();
-  if (openaiKey) body.openaiApiKey = openaiKey;
+  if (includeSecrets) {
+    const key = els.unslothKey.value.trim();
+    if (key) body.unslothApiKey = key;
+    const openaiKey = els.openaiKey.value.trim();
+    if (openaiKey) body.openaiApiKey = openaiKey;
+  }
   await api('/api/config/local', { method: 'POST', body: JSON.stringify(body) });
-  els.unslothKey.value = '';
-  els.openaiKey.value = '';
+  if (includeSecrets) {
+    els.unslothKey.value = '';
+    els.openaiKey.value = '';
+  }
   const status = await api('/api/config/status');
+  currentStatus = status;
   els.unslothKey.placeholder = status.hasUnslothApiKey ? 'key saved; leave blank to keep' : 'sk-unsloth-…';
   els.openaiKey.placeholder = status.hasOpenaiApiKey ? 'key saved; leave blank to keep' : 'optional, for media servers';
   await refreshDetected();
@@ -291,6 +298,9 @@ async function refreshDetected() {
       notes.push(`Unsloth is running at ${unslothUrl} but its API key is required. Add the key above (Unsloth Desktop → Settings → API).`);
     } else if (unslothManual) {
       notes.push('Unsloth not detected. If it is running, enter its URL and API key above.');
+    }
+    if (currentStatus && currentStatus.unslothKeyConflict) {
+      notes.push('The Unsloth API key field holds the router token, so Unsloth rejects it. Paste the real key (Unsloth Studio → Settings → API) and press Save & detect.');
     }
     const keyUrls = Object.keys(customNeedsKey || {});
     if (keyUrls.length) {
@@ -420,7 +430,7 @@ function renderCustomBackends() {
       customBackends.splice(Number(btn.dataset.remove), 1);
       renderCustomBackends();
       try {
-        await saveLocalConfig();
+        await saveLocalConfig({ includeSecrets: false });
       } catch (err) {
         alert(err.message);
       }
@@ -444,7 +454,7 @@ els.customAdd.addEventListener('click', async () => {
   // Persist immediately: before, the entry only existed in memory until the
   // separate Save & detect button was pressed, so a refresh discarded it.
   try {
-    await saveLocalConfig();
+    await saveLocalConfig({ includeSecrets: false });
   } catch (err) {
     alert(err.message);
   }

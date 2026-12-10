@@ -677,6 +677,68 @@ async function main() {
     assert.strictEqual(out[0][FIELD], 'sk-saved');
   });
 
+  await test('a router token saved as the Unsloth key is rejected and reported as unset', async () => {
+    const http = require('http');
+    const express = require('express');
+    const { createApp } = require('../packages/client/src/app');
+    const ROUTER = 'lmr_testtoken';
+    let saved = {
+      serverIp: '10.0.0.2',
+      apiKey: ROUTER,
+      unslothUrl: 'http://127.0.0.1:8888',
+      unslothApiKey: ROUTER, // copied into the wrong field at some point
+      customBackends: [],
+    };
+    const app = createApp({
+      config: () => saved,
+      saveConfig: (next) => { saved = next; },
+      serverClient: { status: 'online', lastError: null },
+      modelMap: new Map(),
+      registrySync: {
+        currentModels: () => [],
+        start() {},
+        stop() {},
+        register: async () => {},
+        toggleModel: async () => ({ ok: true }),
+      },
+      autodetect: { detected: [] },
+      hostBackend: (req, res) => res.end(),
+      consumer: {
+        handleModels: (req, res) => res.json({ data: [] }),
+        handleMessages: (req, res) => res.end(),
+        handleChatCompletions: (req, res) => res.end(),
+        handleImages: (req, res) => res.end(),
+        handleAudioSpeech: (req, res) => res.end(),
+        handleVideos: (req, res) => res.end(),
+      },
+    });
+    const server = http.createServer(app);
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const postKey = (key) => fetch(`${base}/api/config/local`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ unslothApiKey: key }),
+    });
+    try {
+      const status = await (await fetch(`${base}/api/config/status`)).json();
+      assert.strictEqual(status.hasUnslothApiKey, false, 'the router token must not count as an Unsloth key');
+      assert.strictEqual(status.unslothKeyConflict, true);
+
+      const rejected = await postKey(ROUTER);
+      assert.strictEqual(rejected.status, 400);
+      const body = await rejected.json();
+      assert.match(body.error.message, /router API token/);
+      assert.strictEqual(saved.unslothApiKey, ROUTER, 'the rejected value is not written');
+
+      const accepted = await postKey('sk-unsloth-real');
+      assert.strictEqual(accepted.status, 200);
+      assert.strictEqual(saved.unslothApiKey, 'sk-unsloth-real');
+    } finally {
+      server.close();
+    }
+  });
+
   console.log('Client address detection');
   await test('prefers the interface on the router subnet over virtual adapters', () => {
     const { detectLocalIp, localAddressFor } = require('../packages/client/src/config');
