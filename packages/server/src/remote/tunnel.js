@@ -34,6 +34,7 @@ function createTunnelManager({
   token = '',
   publicUrl = '',
   log = () => {},
+  onUrl = () => {},
   spawnImpl = spawn,
   restartDelayMs = 5000,
   maxRestarts = 5,
@@ -59,6 +60,7 @@ function createTunnelManager({
     restarts = 0;
     lastError = '';
     log(`[remote] tunnel ready at ${url}`);
+    onUrl(url);
   }
 
   function start() {

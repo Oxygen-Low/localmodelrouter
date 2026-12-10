@@ -258,4 +258,4 @@ function createApp({ store, registry, usageLogger, proxy, middleware, sessionSec
   return { app, registry, usageLogger };
 }
 
-module.exports = { createApp, parseCookies };
+module.exports = { createApp, parseCookies, asyncHandler };

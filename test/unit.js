@@ -1146,6 +1146,263 @@ setTimeout(() => process.exit(0), 8000);
     assert.strictEqual(manager.status().status, 'stopped');
   });
 
+  console.log('Remote auth middleware');
+  await test('requireRemoteKey accepts only a remote key, never a session or LAN token', () => {
+    const dir = tmpDir('lmr-remote-auth-');
+    try {
+      const store = createDataStore(dir);
+      const { token: lanToken } = store.createUser({ username: 'dave' });
+      const { token: remoteToken } = store.mintRemoteKey('dave');
+      const { buildRemoteMiddleware } = require('../packages/server/src/auth/middleware');
+      const { requireRemoteKey } = buildRemoteMiddleware(store);
+
+      const make = (headers, cookies) => {
+        const req = { headers, cookies };
+        let code = 0;
+        const res = {
+          status(c) {
+            code = c;
+            return res;
+          },
+          json() {
+            return res;
+          },
+        };
+        let nexted = false;
+        return { req, res, next: () => { nexted = true; }, get: () => ({ code, nexted }) };
+      };
+
+      let t = make({ authorization: `Bearer ${remoteToken}` }, {});
+      requireRemoteKey(t.req, t.res, t.next);
+      assert.strictEqual(t.get().nexted, true);
+      assert.strictEqual(t.req.user.username, 'dave');
+
+      t = make({ authorization: `Bearer ${lanToken}` }, {});
+      requireRemoteKey(t.req, t.res, t.next);
+      assert.strictEqual(t.get().code, 401);
+      assert.strictEqual(t.get().nexted, false);
+
+      t = make({}, { lmr_session: 'whatever' });
+      requireRemoteKey(t.req, t.res, t.next);
+      assert.strictEqual(t.get().code, 401);
+    } finally {
+      rmrf(dir);
+    }
+  });
+
+  console.log('Proxy model gate');
+  await test('handleModels lists only models the gate allows', async () => {
+    const { createProxy } = require('../packages/server/src/proxy/proxy');
+    const { NullUsageLogger } = require('../packages/server/src/usage/logger');
+    const dir = tmpDir('lmr-gate-');
+    try {
+      const store = createDataStore(dir);
+      store.createUser({ username: 'erin' });
+      const registry = new Registry(store);
+      registry.registerHost({
+        nodeId: 'n1',
+        username: 'erin',
+        host: '127.0.0.1',
+        port: 9,
+        token: 't',
+        models: [{ model: 'm1' }, { model: 'm2' }],
+      });
+      const proxy = createProxy({
+        registry,
+        usageLogger: new NullUsageLogger(),
+        proxyTimeoutMs: 1000,
+        allowedModels: () => new Set(['m1']),
+      });
+      let body = null;
+      await proxy.handleModels({}, { json: (payload) => { body = payload; } });
+      assert.deepStrictEqual(body.data.map((m) => m.id), ['m1']);
+    } finally {
+      rmrf(dir);
+    }
+  });
+
+  console.log('Remote app');
+  await test('remote app authenticates with a remote key, gates models, and logs nothing', async () => {
+    const http = require('http');
+    const { createRemoteApp } = require('../packages/server/src/remote/remote-app');
+    const dir = tmpDir('lmr-remote-app-');
+    let upstream = null;
+    try {
+      // Fake host backend speaking the host SSE contract.
+      upstream = http.createServer((req, res) => {
+        if (req.url !== '/lmr/host' || req.method !== 'POST') {
+          res.writeHead(404);
+          res.end();
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.write(
+          'data: {"id":"c1","model":"m1","choices":[{"index":0,"delta":{"role":"assistant","content":"hi"},"finish_reason":null}]}\n\n'
+        );
+        res.write(
+          'data: {"id":"c1","model":"m1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":2}}\n\n'
+        );
+        res.write('data: [DONE]\n\n');
+        res.end();
+      });
+      await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+
+      const store = createDataStore(dir);
+      const { token: lanToken } = store.createUser({ username: 'frank' });
+      const { token: remoteToken } = store.mintRemoteKey('frank');
+      store.setRemoteModels('frank', ['m1']);
+      const registry = new Registry(store);
+      registry.registerHost({
+        nodeId: 'n1',
+        username: 'frank',
+        host: '127.0.0.1',
+        port: upstream.address().port,
+        token: 'host-token',
+        models: [{ model: 'm1' }, { model: 'm2' }],
+      });
+
+      const app = createRemoteApp({ store, registry, proxyTimeoutMs: 5000, mediaTimeoutMs: 5000 });
+      const server = http.createServer(app);
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const base = `http://127.0.0.1:${server.address().port}`;
+
+      try {
+        let res = await fetch(`${base}/v1/models`);
+        assert.strictEqual(res.status, 401);
+
+        // LAN token is not a remote key.
+        res = await fetch(`${base}/v1/models`, {
+          headers: { Authorization: `Bearer ${lanToken}` },
+        });
+        assert.strictEqual(res.status, 401);
+
+        // The allow-list is all the caller sees.
+        res = await fetch(`${base}/v1/models`, {
+          headers: { Authorization: `Bearer ${remoteToken}` },
+        });
+        assert.strictEqual(res.status, 200);
+        const listed = await res.json();
+        assert.deepStrictEqual(listed.data.map((m) => m.id), ['m1']);
+
+        // A model that is not enabled is refused before routing.
+        res = await fetch(`${base}/v1/chat/completions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${remoteToken}` },
+          body: JSON.stringify({ model: 'm2', messages: [{ role: 'user', content: 'hi' }] }),
+        });
+        assert.strictEqual(res.status, 403);
+
+        // An enabled model works end to end.
+        res = await fetch(`${base}/v1/chat/completions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${remoteToken}` },
+          body: JSON.stringify({ model: 'm1', messages: [{ role: 'user', content: 'hi' }] }),
+        });
+        assert.strictEqual(res.status, 200);
+        const completion = await res.json();
+        assert.strictEqual(completion.choices[0].message.content, 'hi');
+
+        // Nothing from the remote path reached the log or the totals.
+        assert.deepStrictEqual(store.listUsage({}), []);
+        assert.strictEqual((store.userTotals.frank && store.userTotals.frank.requests) || 0, 0);
+      } finally {
+        await new Promise((resolve) => server.close(resolve));
+      }
+    } finally {
+      if (upstream) await new Promise((resolve) => upstream.close(resolve));
+      rmrf(dir);
+    }
+  });
+
+  console.log('Remote state');
+  await test('remote state defaults to disabled and persists patches', () => {
+    const { createRemoteState } = require('../packages/server/src/remote/state');
+    const dir = tmpDir('lmr-remote-state-');
+    try {
+      const fresh = createRemoteState(dir);
+      assert.deepStrictEqual(fresh.get(), { enabled: false, publicUrl: '', quickUrl: '' });
+      fresh.set({ enabled: true });
+      const reopened = createRemoteState(dir);
+      assert.strictEqual(reopened.get().enabled, true);
+    } finally {
+      rmrf(dir);
+    }
+  });
+
+  console.log('Remote service');
+  await test('remote service enables, reports status, and disables', async () => {
+    const { EventEmitter } = require('events');
+    const { createRemoteService } = require('../packages/server/src/remote/remote-service');
+    const dir = tmpDir('lmr-remote-service-');
+    const spawned = [];
+    const spawnImpl = () => {
+      const proc = new EventEmitter();
+      proc.stdout = new EventEmitter();
+      proc.stderr = new EventEmitter();
+      proc.kill = () => proc.emit('exit', 0);
+      spawned.push(proc);
+      return proc;
+    };
+    try {
+      const store = createDataStore(dir);
+      const registry = new Registry(store);
+      const service = createRemoteService({
+        store,
+        registry,
+        dataDir: dir,
+        remotePort: 0,
+        cloudflaredPath: 'cloudflared',
+        proxyTimeoutMs: 1000,
+        mediaTimeoutMs: 1000,
+        spawnImpl,
+        listenPort: 0,
+        log: () => {},
+      });
+
+      let status = service.status();
+      assert.strictEqual(status.enabled, false);
+      assert.strictEqual(status.status, 'stopped');
+
+      status = await service.enable();
+      assert.strictEqual(status.enabled, true);
+      assert.strictEqual(spawned.length, 1);
+      assert.strictEqual(status.status, 'starting');
+      assert.ok(status.targetUrl.startsWith('http://127.0.0.1:'));
+
+      spawned[0].stderr.emit('data', 'INF |  https://abc-def-ghi.trycloudflare.com  |\n');
+      status = service.status();
+      assert.strictEqual(status.status, 'running');
+      assert.strictEqual(status.url, 'https://abc-def-ghi.trycloudflare.com');
+
+      status = await service.disable();
+      assert.strictEqual(status.enabled, false);
+      assert.strictEqual(status.status, 'stopped');
+    } finally {
+      rmrf(dir);
+    }
+  });
+
+  console.log('Remote config');
+  await test('loadConfig derives the remote port and cloudflared settings', () => {
+    const dir = tmpDir('lmr-remote-config-');
+    try {
+      const config = loadConfig({
+        LMR_DATA_DIR: dir,
+        PORT: '9100',
+        CLOUDFLARED_PATH: 'C:/tools/cloudflared.exe',
+        CLOUDFLARE_TUNNEL_TOKEN: 'tok',
+        REMOTE_PUBLIC_URL: 'https://models.example.com',
+      });
+      assert.strictEqual(config.remotePort, 9101);
+      assert.strictEqual(config.remoteBind, '127.0.0.1');
+      assert.strictEqual(config.cloudflaredPath, 'C:/tools/cloudflared.exe');
+      assert.strictEqual(config.tunnelToken, 'tok');
+      assert.strictEqual(config.remotePublicUrl, 'https://models.example.com');
+    } finally {
+      rmrf(dir);
+    }
+  });
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed > 0 ? 1 : 0);
 }

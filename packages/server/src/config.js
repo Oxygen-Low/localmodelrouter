@@ -36,8 +36,10 @@ function loadConfig(env = process.env) {
     () => `lmr_signup_${crypto.randomBytes(24).toString('base64url')}`
   );
 
+  const port = parseInt(env.PORT, 10) || DEFAULT_SERVER_PORT;
+
   return {
-    port: parseInt(env.PORT, 10) || DEFAULT_SERVER_PORT,
+    port,
     hostBind: env.HOST_BIND || '0.0.0.0',
     dataDir,
     sessionSecret,
@@ -46,6 +48,14 @@ function loadConfig(env = process.env) {
     proxyTimeoutMs: parseInt(env.PROXY_TIMEOUT_MS, 10) || 120000,
     // Media generation (especially video) routinely outlives a chat request.
     mediaTimeoutMs: parseInt(env.MEDIA_TIMEOUT_MS, 10) || 600000,
+    // Remote Access: a loopback-only listener that cloudflared tunnels out, so
+    // the LAN port stays private. Default is PORT + 1 (8080 -> 8081).
+    remotePort: parseInt(env.REMOTE_PORT, 10) || port + 1,
+    remoteBind: '127.0.0.1',
+    cloudflaredPath: env.CLOUDFLARED_PATH || 'cloudflared',
+    // Named tunnel: a stable hostname configured in the Cloudflare dashboard.
+    tunnelToken: env.CLOUDFLARE_TUNNEL_TOKEN || '',
+    remotePublicUrl: env.REMOTE_PUBLIC_URL || '',
   };
 }
 

@@ -17,12 +17,13 @@ const { classifyUsage } = require('../usage/classify');
  * Build the /v1/* proxy handlers bound to the registry, usage logger, and
  * config. The server only routes and converts; it never generates.
  */
-function createProxy({ registry, usageLogger, proxyTimeoutMs, mediaTimeoutMs }) {
-  const chatOpenAI = createHandler({ format: 'openai', registry, usageLogger, proxyTimeoutMs });
+function createProxy({ registry, usageLogger, proxyTimeoutMs, mediaTimeoutMs, allowedModels = null }) {
+  const chatOpenAI = createHandler({ format: 'openai', registry, usageLogger, proxyTimeoutMs, allowedModels });
   const media = createMediaProxy({
     registry,
     usageLogger,
     mediaTimeoutMs: mediaTimeoutMs || proxyTimeoutMs,
+    allowedModels,
   });
   const mediaHandlers = {
     image: media.handleImageGenerations,
@@ -31,8 +32,8 @@ function createProxy({ registry, usageLogger, proxyTimeoutMs, mediaTimeoutMs }) 
   };
 
   return {
-    handleModels: handleModels(registry),
-    handleMessages: createHandler({ format: 'anthropic', registry, usageLogger, proxyTimeoutMs }),
+    handleModels: handleModels(registry, allowedModels),
+    handleMessages: createHandler({ format: 'anthropic', registry, usageLogger, proxyTimeoutMs, allowedModels }),
     handleChatCompletions: chatOpenAI,
     ...media,
     // Session-authenticated dispatcher for the dashboard's media test tab:
@@ -45,8 +46,9 @@ function createProxy({ registry, usageLogger, proxyTimeoutMs, mediaTimeoutMs }) 
   };
 }
 
-function handleModels(registry) {
+function handleModels(registry, allowedModels) {
   return async function handler(req, res) {
+    const allowed = typeof allowedModels === 'function' ? allowedModels(req) : null;
     const hosts = registry.listHosts({ onlineOnly: true });
     const seen = new Set();
     const data = [];
@@ -54,6 +56,7 @@ function handleModels(registry) {
       for (const model of host.models || []) {
         const id = typeof model === 'string' ? model : model && model.model;
         if (!id || seen.has(id)) continue;
+        if (allowed && !allowed.has(id)) continue;
         seen.add(id);
         data.push({
           id,
@@ -69,12 +72,16 @@ function handleModels(registry) {
   };
 }
 
-function createHandler({ format, registry, usageLogger, proxyTimeoutMs }) {
+function createHandler({ format, registry, usageLogger, proxyTimeoutMs, allowedModels = null }) {
   return async function handler(req, res) {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const model = body.model;
     if (!model) {
       return sendError(res, format, 400, 'missing model');
+    }
+    const allowed = typeof allowedModels === 'function' ? allowedModels(req) : null;
+    if (allowed && !allowed.has(model)) {
+      return sendError(res, format, 403, `model "${model}" is not enabled for remote access`);
     }
     const host = registry.selectHostForModel(model);
     if (!host) {

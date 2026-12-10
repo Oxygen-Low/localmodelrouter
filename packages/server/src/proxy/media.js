@@ -17,10 +17,10 @@ const {
  * server streams the response through unchanged instead of converting it.
  * It still authenticates, routes by modality, and logs usage.
  */
-function createMediaProxy({ registry, usageLogger, mediaTimeoutMs }) {
+function createMediaProxy({ registry, usageLogger, mediaTimeoutMs, allowedModels = null }) {
   const timeoutMs = mediaTimeoutMs || 600000;
   const handler = (modality) =>
-    createMediaHandler({ modality, registry, usageLogger, timeoutMs });
+    createMediaHandler({ modality, registry, usageLogger, timeoutMs, allowedModels });
   return {
     handleImageGenerations: handler(MODALITY_IMAGE),
     handleAudioSpeech: handler(MODALITY_AUDIO),
@@ -28,12 +28,16 @@ function createMediaProxy({ registry, usageLogger, mediaTimeoutMs }) {
   };
 }
 
-function createMediaHandler({ modality, registry, usageLogger, timeoutMs }) {
+function createMediaHandler({ modality, registry, usageLogger, timeoutMs, allowedModels = null }) {
   return async function handler(req, res) {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const model = body.model;
     if (!model || typeof model !== 'string') {
       return sendMediaError(res, 400, 'missing model');
+    }
+    const allowed = typeof allowedModels === 'function' ? allowedModels(req) : null;
+    if (allowed && !allowed.has(model)) {
+      return sendMediaError(res, 403, `model "${model}" is not enabled for remote access`);
     }
     const host = registry.selectHostForModel(model, modality);
     if (!host) {

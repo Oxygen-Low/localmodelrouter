@@ -75,4 +75,30 @@ function buildMiddleware(store, sessionSecret) {
   return { requireBearer, requireSession, requireAuth };
 }
 
-module.exports = { buildMiddleware };
+/**
+ * Middleware for the tunnel-facing app. Only a per-user remote key is accepted:
+ * dashboard session cookies and LAN API tokens are rejected on purpose, so a
+ * browser session or a LAN credential can never be replayed through the tunnel.
+ */
+function buildRemoteMiddleware(store) {
+  function requireRemoteKey(req, res, next) {
+    const header = req.headers['authorization'] || '';
+    const presented = header.startsWith(BEARER_PREFIX)
+      ? header.slice(BEARER_PREFIX.length).trim()
+      : '';
+    const user = presented ? store.getUserByRemoteKey(presented) : null;
+    if (!user) {
+      return res.status(401).json({
+        type: 'error',
+        error: { message: 'invalid remote API key', type: 'invalid_request_error' },
+      });
+    }
+    req.user = user;
+    req.token = null;
+    next();
+  }
+
+  return { requireRemoteKey };
+}
+
+module.exports = { buildMiddleware, buildRemoteMiddleware };
