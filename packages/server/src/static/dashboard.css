@@ -222,15 +222,16 @@ button:disabled { opacity: .5; cursor: not-allowed; filter: none; }
   font-size: 13px;
 }
 .model-picker {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 6px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   max-height: 260px;
   overflow: auto;
   padding: 8px 0;
 }
-.model-picker label { display: flex; align-items: center; gap: 8px; font-size: 13px; }
-#remote-url { word-break: break-all; }
+.model-picker label { display: flex; align-items: center; gap: 8px; margin-bottom: 0; font-size: 13px; }
+.model-picker input[type="checkbox"] { width: auto; margin: 0; padding: 0; }
+#remote-url { overflow-wrap: anywhere; }
 
 /* ---- Users tab -------------------------------------------------------- */
 

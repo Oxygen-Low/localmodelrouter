@@ -9,8 +9,8 @@ can both **host** models it owns and **consume** the pooled models.
 - 🖥️ **Client**: discovers local models (Ollama / Unsloth), decides which to share,
   and talks to the pool through an Anthropic- and OpenAI-compatible port.
 - 🔐 **Auth**: sign up for a single API token; the same token authenticates the
-  dashboard, host registration, and model access, and is logged per request so you
-  can see who used what.
+  dashboard and host registration. Model access is scoped per account: a token
+  only reaches models hosted by that account's own nodes.
 - 📊 **Usage logging**: every generation is recorded (who, which model, which host,
   token counts, status) plus a guess at what it was used for: a known coding agent
   (Claude Code, Cline, Opencode, …), generic agentic tool use, or plain chat.
@@ -124,7 +124,49 @@ router.
   registration. Every access is logged with the token's owner, the model, the host,
   token counts, and a usage guess (which coding agent, agentic tool use, or chat),
   viewable in the dashboard's usage view.
+- **A token only reaches the models its owner hosts.** Models advertised by one
+  user's client nodes are served to that user's token; another user's token gets
+  `403` for them, and `/v1/models` lists only what it can use. The dashboard's
+  Chat / Test tab uses the session cookie instead of a token and can still test
+  every model in the pool.
 - `POST /api/token/reset` → mint a new token if the old one was lost.
+
+## Remote access (Cloudflare tunnel)
+
+The Server Config tab has a **Remote Access** card. Enabling it starts a second,
+loopback-only listener (`127.0.0.1:REMOTE_PORT`, default `PORT + 1`) and exposes
+it through a Cloudflare tunnel via `cloudflared`.
+
+- Install `cloudflared` and put it on `PATH`, or set `CLOUDFLARED_PATH`.
+  Missing binary shows up as a failed status, not a crash.
+- Remote clients authenticate with a **remote key**, generated per user in the
+  same card. LAN API tokens and dashboard session cookies never work through the
+  tunnel.
+- A remote key reaches only models that (a) the user ticked in the card and
+  (b) the user's own nodes host. Everything else is `403`, and `/v1/models`
+  through the tunnel lists just that intersection.
+- Remote requests are **not** recorded in the usage log, the active request
+  list, or lifetime per-user totals.
+
+Point a client at the public URL:
+
+```bash
+export ANTHROPIC_BASE_URL=https://<tunnel-host>
+export ANTHROPIC_AUTH_TOKEN=lmr_remote_...
+```
+
+URL stability: a quick tunnel gets a new `trycloudflare.com` hostname on every
+restart, including auto-updates. The setting itself survives restarts (remote
+access comes back up by itself), and the card shows a warning with the previous
+URL when it changed. For one permanent hostname use a named tunnel:
+
+```bash
+CLOUDFLARE_TUNNEL_TOKEN=...      # from the Cloudflare dashboard
+REMOTE_PUBLIC_URL=https://models.example.com
+```
+
+Other environment variables: `REMOTE_PORT`. State lives in
+`<data dir>/remote.json`.
 
 ## Generating media
 
@@ -194,8 +236,12 @@ touched.
 | `GET /api/hosts` | All hosts, models, and status (dashboard) |
 | `GET /api/users` | Accounts with lifetime request and token totals (dashboard) |
 | `GET /api/usage` | Who used what |
+| `GET /api/remote` | Remote Access status, public URL, key state, selectable models |
+| `POST /api/remote/enable` / `POST /api/remote/disable` | Start/stop the tunnel |
+| `POST /api/remote/key` / `DELETE /api/remote/key` | Mint/rotate or revoke the caller's remote key |
+| `PUT /api/remote/models` | Set the caller's remote model allow-list |
 | `POST /api/chat` | Chat test tab proxy (session cookie, OpenAI Chat body) |
-| `GET /v1/models` | Pooled models with the hosting node |
+| `GET /v1/models` | Models this token may use (hosted by its owner's nodes) |
 | `POST /v1/messages` | Anthropic Messages proxy (streams) |
 | `POST /v1/chat/completions` | OpenAI Chat proxy (streams) |
 | `POST /v1/images/generations` | Image generation proxy (JSON passthrough) |
