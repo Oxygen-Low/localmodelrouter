@@ -1571,13 +1571,99 @@ setTimeout(() => process.exit(0), 8000);
     }
   });
 
+  console.log('Remote URL stability');
+  await test('named tunnel reports its configured URL immediately and stays stable', async () => {
+    const { EventEmitter } = require('events');
+    const { createTunnelManager } = require('../packages/server/src/remote/tunnel');
+    const spawned = [];
+    const spawnImpl = (cmd, args) => {
+      const proc = new EventEmitter();
+      proc.stdout = new EventEmitter();
+      proc.stderr = new EventEmitter();
+      proc.kill = () => proc.emit('exit', 0);
+      spawned.push({ proc, args });
+      return proc;
+    };
+    const manager = createTunnelManager({
+      cloudflaredPath: 'cloudflared',
+      targetUrl: 'http://127.0.0.1:8099',
+      token: 'named-token',
+      publicUrl: 'https://models.example.com',
+      spawnImpl,
+    });
+    manager.start();
+    assert.deepStrictEqual(spawned[0].args, ['tunnel', 'run', '--token', 'named-token']);
+    let status = manager.status();
+    assert.strictEqual(status.status, 'running');
+    assert.strictEqual(status.url, 'https://models.example.com');
+    assert.strictEqual(status.tokenMode, true);
+
+    // A crash and restart reuses the same configured hostname.
+    spawned[0].proc.emit('exit', 1);
+    await sleep(30);
+    assert.strictEqual(manager.status().url, 'https://models.example.com');
+    manager.stop();
+  });
+
+  await test('resuming a quick tunnel reports the new URL and keeps the old one', async () => {
+    const { EventEmitter } = require('events');
+    const { createRemoteService } = require('../packages/server/src/remote/remote-service');
+    const dir = tmpDir('lmr-remote-resume-');
+    const spawnImpl = () => {
+      const proc = new EventEmitter();
+      proc.stdout = new EventEmitter();
+      proc.stderr = new EventEmitter();
+      proc.kill = () => proc.emit('exit', 0);
+      spawnImpl.last = proc;
+      return proc;
+    };
+    const makeService = () =>
+      createRemoteService({
+        store: createDataStore(dir),
+        registry: new Registry(createDataStore(dir)),
+        dataDir: dir,
+        remotePort: 0,
+        listenPort: 0,
+        cloudflaredPath: 'cloudflared',
+        proxyTimeoutMs: 1000,
+        mediaTimeoutMs: 1000,
+        spawnImpl,
+        log: () => {},
+      });
+    try {
+      const first = makeService();
+      await first.enable();
+      spawnImpl.last.stderr.emit('data', 'INF |  https://first-name.trycloudflare.com  |\n');
+      assert.strictEqual(first.status().url, 'https://first-name.trycloudflare.com');
+      await first.shutdown();
+
+      // Same data dir, fresh process (this is what an update looks like).
+      const second = makeService();
+      const resumed = await second.resume();
+      assert.strictEqual(resumed.enabled, true, 'the setting survives a restart');
+      spawnImpl.last.stderr.emit('data', 'INF |  https://second-name.trycloudflare.com  |\n');
+      const after = second.status();
+      assert.strictEqual(after.url, 'https://second-name.trycloudflare.com');
+      assert.strictEqual(after.previousUrl, 'https://first-name.trycloudflare.com');
+      assert.strictEqual(after.urlChanged, true);
+      await second.shutdown();
+    } finally {
+      rmrf(dir);
+    }
+  });
+
   console.log('Remote state');
   await test('remote state defaults to disabled and persists patches', () => {
     const { createRemoteState } = require('../packages/server/src/remote/state');
     const dir = tmpDir('lmr-remote-state-');
     try {
       const fresh = createRemoteState(dir);
-      assert.deepStrictEqual(fresh.get(), { enabled: false, publicUrl: '', quickUrl: '' });
+      assert.deepStrictEqual(fresh.get(), {
+        enabled: false,
+        publicUrl: '',
+        quickUrl: '',
+        previousUrl: '',
+      });
       fresh.set({ enabled: true });
       const reopened = createRemoteState(dir);
       assert.strictEqual(reopened.get().enabled, true);

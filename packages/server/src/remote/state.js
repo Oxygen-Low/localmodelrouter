@@ -8,8 +8,8 @@ const path = require('path');
  *
  * `enabled` keeps the setting across restarts and auto-updates.
  * `publicUrl` is the fixed hostname of a named tunnel (from REMOTE_PUBLIC_URL).
- * `quickUrl` is the last hostname a quick tunnel reported, kept so the
- * dashboard can tell the operator the URL changed after a restart.
+ * `quickUrl` is the hostname a quick tunnel is currently using; `previousUrl`
+ * keeps the one it replaced so the dashboard can flag a changed URL.
  *
  * Deliberately a plain synchronous write: the file holds a few small fields and
  * a crash mid-write falls back to the "disabled" default, which is the safe
@@ -17,7 +17,7 @@ const path = require('path');
  */
 function createRemoteState(dataDir) {
   const file = path.join(dataDir, 'remote.json');
-  const defaults = { enabled: false, publicUrl: '', quickUrl: '' };
+  const defaults = { enabled: false, publicUrl: '', quickUrl: '', previousUrl: '' };
   let current = { ...defaults };
 
   try {
@@ -27,6 +27,7 @@ function createRemoteState(dataDir) {
         enabled: parsed.enabled === true,
         publicUrl: typeof parsed.publicUrl === 'string' ? parsed.publicUrl : '',
         quickUrl: typeof parsed.quickUrl === 'string' ? parsed.quickUrl : '',
+        previousUrl: typeof parsed.previousUrl === 'string' ? parsed.previousUrl : '',
       };
     }
   } catch {

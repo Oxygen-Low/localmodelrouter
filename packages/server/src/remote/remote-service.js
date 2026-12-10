@@ -83,10 +83,21 @@ function createRemoteService({
         token: tunnelToken,
         publicUrl,
         log,
-        // Persist whatever hostname the tunnel reports so a restart can tell
-        // the operator whether it changed.
+        // Persist whatever hostname the tunnel reports. For a quick tunnel a new
+        // hostname means the old one is dead: keep it as previousUrl so the
+        // dashboard can flag the change.
         onUrl: (found) => {
-          state.set(tunnelToken ? { publicUrl: found } : { quickUrl: found });
+          if (tunnelToken) {
+            state.set({ publicUrl: found });
+            return;
+          }
+          const saved = state.get();
+          if (saved.quickUrl && saved.quickUrl !== found) {
+            log(`[remote] quick tunnel URL changed: ${saved.quickUrl} -> ${found}`);
+            state.set({ quickUrl: found, previousUrl: saved.quickUrl });
+          } else {
+            state.set({ quickUrl: found });
+          }
         },
         ...(spawnImpl ? { spawnImpl } : {}),
       });
@@ -101,7 +112,7 @@ function createRemoteService({
       tunnel = null;
     }
     await stopListener();
-    state.set({ enabled: false });
+    state.set({ enabled: false, previousUrl: '' });
     return status();
   }
 
@@ -130,7 +141,7 @@ function createRemoteService({
     const t = tunnel ? tunnel.status() : null;
     const tokenMode = !!(t && t.tokenMode) || !!tunnelToken;
     const url = (t && t.url) || (tokenMode ? saved.publicUrl : '');
-    const previousUrl = !tokenMode && saved.quickUrl && saved.quickUrl !== url ? saved.quickUrl : '';
+    const previousUrl = !tokenMode ? saved.previousUrl : '';
     return {
       enabled: saved.enabled,
       status: saved.enabled ? (t ? t.status : 'starting') : 'stopped',
