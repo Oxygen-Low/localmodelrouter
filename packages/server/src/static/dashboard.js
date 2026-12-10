@@ -500,7 +500,7 @@ async function sendChat() {
   const controller = new AbortController();
   chat.streaming = true;
   chat.controller = controller;
-  els.chatStatus.textContent = `Streaming from ${model}…`;
+  els.chatStatus.innerHTML = spinnerHtml();
   updateChatControls();
 
   try {
@@ -605,7 +605,7 @@ async function sendMedia(model, modality, promptText) {
   addChatBubble('user', promptText);
   const bubble = addChatBubble('assistant', '');
   bubble.classList.add('typing');
-  els.chatStatus.textContent = `Generating ${modality} with ${model}…`;
+  els.chatStatus.innerHTML = spinnerHtml();
 
   const controller = new AbortController();
   chat.streaming = true;
