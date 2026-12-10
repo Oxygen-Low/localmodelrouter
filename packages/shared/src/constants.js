@@ -11,7 +11,8 @@ const DEFAULT_OLLAMA_URL = 'http://localhost:11434';
 const BACKEND_OLLAMA = 'ollama';
 const BACKEND_UNSLOTH = 'unsloth';
 const BACKEND_OPENAI = 'openai';
-const BACKENDS = [BACKEND_OLLAMA, BACKEND_UNSLOTH, BACKEND_OPENAI];
+const BACKEND_CUSTOM = 'custom';
+const BACKENDS = [BACKEND_OLLAMA, BACKEND_UNSLOTH, BACKEND_OPENAI, BACKEND_CUSTOM];
 
 // Host contract endpoint (server -> host) and auth header name.
 const HOST_BACKEND_PATH = '/lmr/host';
@@ -38,6 +39,7 @@ const UNSLOTH_CANDIDATE_PORTS = [
   3000,
 ];
 const UNSLOTH_PROBE_TIMEOUT_MS = 1500;
+const OPENAI_COMPAT_PROBE_TIMEOUT_MS = 3000;
 
 module.exports = {
   DEFAULT_SERVER_PORT,
@@ -46,6 +48,7 @@ module.exports = {
   BACKEND_OLLAMA,
   BACKEND_UNSLOTH,
   BACKEND_OPENAI,
+  BACKEND_CUSTOM,
   BACKENDS,
   HOST_BACKEND_PATH,
   AUTH_HEADER,
@@ -56,4 +59,5 @@ module.exports = {
   UNSLOTH_DEFAULT_PORT,
   UNSLOTH_CANDIDATE_PORTS,
   UNSLOTH_PROBE_TIMEOUT_MS,
+  OPENAI_COMPAT_PROBE_TIMEOUT_MS,
 };
