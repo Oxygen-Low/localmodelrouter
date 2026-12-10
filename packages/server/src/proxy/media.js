@@ -51,6 +51,16 @@ function createMediaHandler({ modality, registry, usageLogger, timeoutMs }) {
     const startedAt = Date.now();
     let bytes = 0;
     let logged = false;
+    // Track this generation as active so the dashboard can show it (with a live
+    // spinner) while the host produces the media. Removed in the finally block.
+    const activeId = usageLogger.begin({
+      username: req.user.username,
+      model,
+      host: hostLabel,
+      format: modality,
+      usage: `${modality.charAt(0).toUpperCase()}${modality.slice(1)} generation`,
+      stream: false,
+    });
     const logUsage = (status, error) => {
       if (logged) return;
       logged = true;
@@ -162,8 +172,9 @@ function createMediaHandler({ modality, registry, usageLogger, timeoutMs }) {
     } finally {
       clearTimeout(timer);
       res.removeListener('close', onClose);
+      usageLogger.end(activeId);
     }
-  };
+  }
 }
 
 /** Best-effort human message out of an upstream error body. */
