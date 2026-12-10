@@ -76,6 +76,37 @@ async function collectAnthropic(url, body, token) {
   return { text, reasoning, inputTokens, outputTokens };
 }
 
+async function loginCookie() {
+  const cj = await fetch(`${SERVER}/api/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, token }),
+  });
+  return (cj.headers.get('set-cookie') || '').split(';')[0];
+}
+
+// Fire a streaming request but do NOT await its completion: the server keeps
+// the request "active" until the stream ends, so we can observe it mid-flight
+// via /api/usage/active, then confirm it clears once the stream drains.
+async function withActiveAssertion(label, doRequest) {
+  const cookie = await loginCookie();
+  const headers = { 'Content-Type': 'application/json', Cookie: cookie };
+  const inflight = doRequest(headers);
+  const seen = await waitFor(async () => {
+    const res = await fetch(`${SERVER}/api/usage/active`, { headers });
+    const { active } = await res.json();
+    return active.some((r) => r.model === 'fake-ollama:latest');
+  }, 4000, 100);
+  assert(`active request shown during ${label}`, seen);
+  await inflight; // let the stream finish
+  await waitFor(async () => {
+    const res = await fetch(`${SERVER}/api/usage/active`, { headers });
+    const { active } = await res.json();
+    return !active.some((r) => r.model === 'fake-ollama:latest');
+  }, 4000, 100);
+  assert(`active request cleared after ${label}`, true);
+}
+
 async function main() {
   const { username, token } = await signup();
   console.log('signup token:', token.slice(0, 16) + '…');
@@ -156,6 +187,16 @@ async function main() {
   assert('openai stream received', out2.includes('a') && out2.includes('b'), JSON.stringify(out2));
   assert('openai stream carries reasoning_content', reasoning2.includes('think'), JSON.stringify(reasoning2));
   assert('openai reasoning did not leak into content', !out2.includes('think'), JSON.stringify(out2));
+
+  // 6b. Active request is visible while the stream is in flight.
+  console.log('\n[6b] active request visible mid-stream');
+  await withActiveAssertion('a streaming chat', (headers) =>
+    fetch(`${SERVER}/v1/chat/completions`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ model: 'fake-ollama:latest', messages: [{ role: 'user', content: 'one two three' }], stream: true }),
+    }).then((r) => r.text())
+  );
 
   // 7. Usage logged (via session cookie from login).
   console.log('\n[7] usage logged');
