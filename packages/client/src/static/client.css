@@ -136,6 +136,31 @@ button.secondary { background: var(--panel-2); border: 1px solid var(--border); 
 .unsloth-box label { margin-bottom: 8px; }
 .unsloth-box button { margin-top: 2px; }
 
+.ollama-box,
+.custom-box {
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+  margin-bottom: 16px;
+}
+.ollama-box label,
+.custom-box label { margin-bottom: 8px; }
+.ollama-box button,
+.custom-box button { margin-top: 2px; }
+.custom-box h3 { font-size: 14px; margin: 0 0 8px; }
+.custom-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
+}
+.custom-row .name { font-family: ui-monospace, Mono, monospace; font-size: 13px; }
+.custom-row .meta { color: var(--muted); font-size: 11px; }
+.custom-row button { margin: 0; flex: none; }
+
 .model-row {
   display: flex;
   align-items: center;

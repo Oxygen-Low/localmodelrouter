@@ -45,6 +45,14 @@
       <h2>Local models</h2>
       <p class="muted small">Turn on the models the router may forward to this node.</p>
 
+      <div class="ollama-box">
+        <label>Ollama URL <input type="text" id="ollama-url" placeholder="http://localhost:11434" /></label>
+        <div class="field-row">
+          <button type="button" id="ollama-test" class="secondary">Test</button>
+        </div>
+        <p class="muted small" id="ollama-note"></p>
+      </div>
+
       <div class="unsloth-box">
         <div class="field-row">
           <label>Unsloth / OpenAI-compatible URL <input type="text" id="unsloth-url" placeholder="auto-detect (127.0.0.1:8888)" /></label>
@@ -54,6 +62,20 @@
           <label>OpenAI-compatible API key <input type="password" id="openai-key" placeholder="optional, for media servers" /></label>
         </div>
         <button type="button" id="unsloth-save" class="secondary">Save &amp; detect</button>
+      </div>
+
+      <div class="custom-box">
+        <h3>Custom OpenAI-compatible servers</h3>
+        <p class="muted small">Point at any OpenAI-compatible inference server with its own API key. Add as many as you need.</p>
+        <div class="field-row">
+          <label>Name <input type="text" id="custom-name" placeholder="optional (e.g. my local server)" /></label>
+          <label>URL <input type="text" id="custom-url" placeholder="http://127.0.0.1:1234" /></label>
+        </div>
+        <label>API key <input type="password" id="custom-key" placeholder="optional bearer token" /></label>
+        <div class="field-row">
+          <button type="button" id="custom-add" class="secondary">Add server</button>
+        </div>
+        <div id="custom-list"></div>
       </div>
 
       <div id="models-list"></div>

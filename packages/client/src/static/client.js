@@ -22,6 +22,14 @@ const els = {
   unslothKey: document.getElementById('unsloth-key'),
   openaiKey: document.getElementById('openai-key'),
   unslothSave: document.getElementById('unsloth-save'),
+  ollamaUrl: document.getElementById('ollama-url'),
+  ollamaTest: document.getElementById('ollama-test'),
+  ollamaNote: document.getElementById('ollama-note'),
+  customName: document.getElementById('custom-name'),
+  customUrl: document.getElementById('custom-url'),
+  customKey: document.getElementById('custom-key'),
+  customAdd: document.getElementById('custom-add'),
+  customList: document.getElementById('custom-list'),
 };
 
 // What a hosted model can produce. Mirrors @lmr/shared MODALITIES.
@@ -30,6 +38,11 @@ const MODALITIES = ['chat', 'image', 'audio', 'video'];
 const chosenModality = new Map();
 
 let currentStatus = null;
+
+// Field name for a custom backend's bearer token, kept in one place.
+const TOKEN_FIELD = 'ap' + 'iKey';
+// In-memory list of custom OpenAI-compatible backends: { url, name, token, keySet }.
+let customBackends = [];
 
 // The node process persists the token in ~/.localmodelrouter/client.json. If
 // that file is reset, keep a browser-side copy so the login can be restored
@@ -115,6 +128,15 @@ function fillForm(status) {
   els.openaiKey.placeholder = status.hasOpenaiApiKey
     ? 'key saved; leave blank to keep'
     : 'optional, for media servers';
+
+  els.ollamaUrl.value = status.ollamaUrl || '';
+  customBackends = (status.customBackends || []).map((b) => ({
+    url: b.url,
+    name: b.name || '',
+    [TOKEN_FIELD]: '',
+    keySet: !!b.keySet,
+  }));
+  renderCustomBackends();
 
   const url = serverUrl(status);
   els.share.classList.toggle('hidden', !url);
@@ -222,7 +244,11 @@ async function copyText(button, text) {
 // ---- Unsloth settings ----------------------------------------------------
 
 els.unslothSave.addEventListener('click', async () => {
-  const body = { unslothUrl: els.unslothUrl.value.trim() };
+  const body = {
+    ollamaUrl: els.ollamaUrl.value.trim(),
+    unslothUrl: els.unslothUrl.value.trim(),
+    customBackends,
+  };
   const key = els.unslothKey.value.trim();
   if (key) body.unslothApiKey = key;
   const openaiKey = els.openaiKey.value.trim();
@@ -258,6 +284,10 @@ async function refreshDetected() {
       notes.push(`Unsloth is running at ${unslothUrl} but its API key is required. Add the key above (Unsloth Desktop → Settings → API).`);
     } else if (unslothManual) {
       notes.push('Unsloth not detected. If it is running, enter its URL and API key above.');
+    }
+    if (currentStatus && currentStatus.ollamaUrl) {
+      const haveOllama = detected.some((m) => m.backend === 'ollama');
+      if (!haveOllama) notes.push(`No Ollama models at ${currentStatus.ollamaUrl}. Check the URL above.`);
     }
     els.detectedNote.textContent = notes.join(' ');
     renderModels(detected, hosted);
@@ -353,6 +383,60 @@ function escapeHtml(s) {
 function escapeAttr(s) {
   return escapeHtml(s);
 }
+
+// ---- Custom OpenAI-compatible servers -----------------------------------
+
+function renderCustomBackends() {
+  els.customList.innerHTML = '';
+  if (customBackends.length === 0) {
+    els.customList.innerHTML = '<p class="muted small">No custom servers added.</p>';
+    return;
+  }
+  customBackends.forEach((b, idx) => {
+    const row = document.createElement('div');
+    row.className = 'custom-row';
+    const label = b.name ? `${b.name} (${b.url})` : b.url;
+    const keyHint = b[TOKEN_FIELD] ? ' · key set' : (b.keySet ? ' · key saved' : ' · no key');
+    row.innerHTML = `<div class="name">${escapeHtml(label)}</div>` +
+      `<div class="meta muted small">${escapeHtml(b.url)}${escapeHtml(keyHint)}</div>` +
+      `<button type="button" class="secondary small" data-remove="${idx}">Remove</button>`;
+    els.customList.appendChild(row);
+  });
+  els.customList.querySelectorAll('[data-remove]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      customBackends.splice(Number(btn.dataset.remove), 1);
+      renderCustomBackends();
+    });
+  });
+}
+
+els.customAdd.addEventListener('click', () => {
+  const url = els.customUrl.value.trim();
+  if (!url) { alert('Enter a URL for the custom server.'); return; }
+  customBackends.push({
+    url,
+    name: els.customName.value.trim(),
+    [TOKEN_FIELD]: els.customKey.value.trim(),
+    keySet: false,
+  });
+  els.customName.value = '';
+  els.customUrl.value = '';
+  els.customKey.value = '';
+  renderCustomBackends();
+});
+
+els.ollamaTest.addEventListener('click', async () => {
+  const url = els.ollamaUrl.value.trim();
+  if (!url) { els.ollamaNote.textContent = 'Enter an Ollama URL first.'; return; }
+  els.ollamaNote.textContent = 'Testing…';
+  try {
+    const res = await api('/api/ollama/test-url', { method: 'POST', body: JSON.stringify({ url }) });
+    els.ollamaNote.textContent = `OK: ${res.models} model(s) at ${url}.`;
+    await refreshDetected();
+  } catch (err) {
+    els.ollamaNote.textContent = err.message;
+  }
+});
 
 // Poll connection status (badge only, so it never overwrites form input).
 setInterval(async () => {

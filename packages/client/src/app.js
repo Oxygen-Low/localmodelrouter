@@ -228,12 +228,27 @@ function createApp({ config, saveConfig, serverClient, modelMap, registrySync, a
     }
   }));
 
+  app.post('/api/ollama/test-url', asyncHandler(async (req, res) => {
+    const { url } = req.body || {};
+    if (!url) return res.status(400).json({ error: { message: 'url is required' } });
+    try {
+      const result = await autodetect.ollamaTest(url);
+      const existing = Array.isArray(autodetect.detected) ? autodetect.detected : [];
+      const merged = new Map(existing.map((m) => [m.model, m]));
+      for (const m of result.models) merged.set(m.model, m);
+      autodetect.detected = [...merged.values()];
+      return res.json({ detected: autodetect.detected, models: result.models.length });
+    } catch (err) {
+      return res.status(400).json({ error: { message: `ollama not reachable: ${err.message}` } });
+    }
+  }));
+
   app.post('/api/custom/test-url', asyncHandler(async (req, res) => {
     const { url, apiKey } = req.body || {};
     if (!url) return res.status(400).json({ error: { message: 'url is required' } });
     try {
       const stored = (config().customBackends || [])[0];
-      const result = autodetect.testCustomUrl(url, apiKey || (stored && stored['ap' + 'iKey']));
+      const result = await autodetect.testCustomUrl(url, apiKey || (stored && stored['ap' + 'iKey']));
       const existing = Array.isArray(autodetect.detected) ? autodetect.detected : [];
       const merged = new Map(existing.map((m) => [m.model, m]));
       for (const m of result.models) merged.set(m.model, m);
