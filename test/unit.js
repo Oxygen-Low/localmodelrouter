@@ -325,6 +325,45 @@ async function main() {
     assert.strictEqual(completion.choices[0].finish_reason, 'tool_calls');
   });
 
+  console.log('Client autodetect');
+  await test('unsloth finds its port, requires the API key, and keeps loaded flags', async () => {
+    const http = require('http');
+    const { probeUnsloth } = require('../packages/client/src/autodetect/unsloth');
+    const server = http.createServer((req, res) => {
+      if (req.url === '/v1/models') {
+        if (req.headers.authorization !== 'Bearer test-key') {
+          res.writeHead(401, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: { message: 'unauthorized' } }));
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ data: [{ id: 'loaded-model', loaded: true }, { id: 'idle-model', loaded: false }] }));
+        return;
+      }
+      if (req.url === '/openapi.json') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ info: { title: 'Unsloth API' } }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const url = `http://127.0.0.1:${server.address().port}`;
+    try {
+      const noKey = await probeUnsloth({ url });
+      assert.strictEqual(noKey.manual, false);
+      assert.strictEqual(noKey.needsKey, true);
+
+      const withKey = await probeUnsloth({ url, apiKey: 'test-key' });
+      assert.deepStrictEqual(withKey.models.map((m) => m.model), ['loaded-model', 'idle-model']);
+      assert.strictEqual(withKey.models[0].loaded, true);
+      assert.strictEqual(withKey.models[1].loaded, false);
+    } finally {
+      server.close();
+    }
+  });
+
   console.log('Server factory reset');
   await test('resolveDataDir honors LMR_DATA_DIR and falls back to the home data dir', () => {
     assert.strictEqual(resolveDataDir({ LMR_DATA_DIR: path.join('custom', 'dir') }), path.join('custom', 'dir'));
