@@ -347,6 +347,8 @@ button:disabled { opacity: .5; cursor: not-allowed; filter: none; }
 .chat-input-row button { height: 40px; flex: none; }
 
 #chat-status { margin: 0; min-height: 16px; }
+/* Standalone spinner in the status line: no leading text to separate from. */
+#chat-status .spinner { margin-left: 0; }
 
 /* ---- Active-request rows (usage table) -------------------------------- */
 
