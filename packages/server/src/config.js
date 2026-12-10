@@ -7,13 +7,22 @@ const fs = require('fs');
 const { DEFAULT_SERVER_PORT } = require('@lmr/shared');
 
 /**
+ * Where the server keeps its state (accounts, hosts, usage, secrets).
+ * Kept separate from loadConfig() so maintenance scripts (e.g. the factory
+ * reset) can resolve the path without touching or recreating it.
+ */
+function resolveDataDir(env = process.env) {
+  return env.LMR_DATA_DIR || path.join(os.homedir(), '.localmodelrouter', 'data');
+}
+
+/**
  * Server configuration, driven by environment variables with sensible
  * defaults. Secrets (the session secret and the signup key) are generated once
  * per data dir and persisted there, so they survive restarts and updates but
  * are never committed to the repository.
  */
 function loadConfig(env = process.env) {
-  const dataDir = env.LMR_DATA_DIR || path.join(os.homedir(), '.localmodelrouter', 'data');
+  const dataDir = resolveDataDir(env);
   fsSyncMkdir(dataDir);
 
   const sessionSecret = readOrCreateSecret(
@@ -61,4 +70,4 @@ function readOrCreateSecret(file, generate) {
   return secret;
 }
 
-module.exports = { loadConfig };
+module.exports = { loadConfig, resolveDataDir };

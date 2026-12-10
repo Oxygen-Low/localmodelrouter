@@ -8,7 +8,8 @@
   ],
   "scripts": {
     "server": "node packages/server/src/index.js",
-    "client": "node packages/client/src/index.js"
+    "client": "node packages/client/src/index.js",
+    "clear:server": "node packages/server/src/clear.js"
   },
   "engines": {
     "node": ">=18"

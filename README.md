@@ -91,6 +91,30 @@ to the requested format (Anthropic ↔ OpenAI), and logged.
   token counts — viewable in the dashboard's usage view.
 - `POST /api/token/reset` → mint a new token if the old one was lost.
 
+## Resetting the server
+
+`npm run clear:server` factory-resets the router. It deletes the whole data
+directory (`LMR_DATA_DIR`, default `~/.localmodelrouter/data`) — accounts,
+registered hosts, usage logs, the session secret, and the signup key — plus the
+auto-update log/state in `.localmodelrouter/`. The next `npm run server`
+starts fresh and prints a new signup key.
+
+```bash
+npm run clear:server                 # asks for confirmation
+npm run clear:server -- confirm      # no prompt
+npm run clear:server -- preview      # show what would be deleted
+```
+
+(The `--` is needed so npm forwards the words. npm 11 treats dashed
+arguments as its own config, so with npm pass bare words like `confirm`;
+`--confirm`, `--preview`, `--ignore-running` work when invoking
+`node packages/server/src/clear.js` directly.)
+
+Stop the server first: it keeps state in memory and would rewrite the files.
+Every API token and dashboard session is invalidated, so clients must re-enter
+the new token. The client config (`~/.localmodelrouter/client.json`) is not
+touched.
+
 ## API overview
 
 ### Server (the router)

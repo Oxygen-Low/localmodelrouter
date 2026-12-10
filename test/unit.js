@@ -14,7 +14,14 @@ const { Registry } = require('../packages/server/src/registry/registry');
 const { UsageLogger } = require('../packages/server/src/usage/logger');
 const convert = require('../packages/server/src/proxy/convert');
 const { createAutoUpdater } = require('../packages/shared/src/auto-update');
-const { loadConfig } = require('../packages/server/src/config');
+const { loadConfig, resolveDataDir } = require('../packages/server/src/config');
+const {
+  assertSafeDataDir,
+  clearServerData,
+  clearUpdateState,
+  parseArgs,
+  runCli,
+} = require('../packages/server/src/clear');
 
 let passed = 0;
 let failed = 0;
@@ -316,6 +323,148 @@ async function main() {
     assert.strictEqual(call.function.name, 'get_weather');
     assert.strictEqual(call.function.arguments, '{"city":"Paris"}');
     assert.strictEqual(completion.choices[0].finish_reason, 'tool_calls');
+  });
+
+  console.log('Server factory reset');
+  await test('resolveDataDir honors LMR_DATA_DIR and falls back to the home data dir', () => {
+    assert.strictEqual(resolveDataDir({ LMR_DATA_DIR: path.join('custom', 'dir') }), path.join('custom', 'dir'));
+    assert.strictEqual(resolveDataDir({}), path.join(os.homedir(), '.localmodelrouter', 'data'));
+  });
+
+  await test('assertSafeDataDir refuses roots, home, the repo, and non-directories', () => {
+    const repo = path.resolve(__dirname, '..');
+    assert.throws(() => assertSafeDataDir(path.parse(process.cwd()).root));
+    assert.throws(() => assertSafeDataDir(os.homedir()));
+    assert.throws(() => assertSafeDataDir(repo));
+
+    const base = tmpDir('lmr-safe-');
+    try {
+      assert.doesNotThrow(() => assertSafeDataDir(path.join(base, 'data')));
+      const file = path.join(base, 'not-a-dir');
+      fs.writeFileSync(file, 'x');
+      assert.throws(() => assertSafeDataDir(file));
+    } finally {
+      rmrf(base);
+    }
+  });
+
+  await test('clearServerData resets accounts, hosts, usage, and secrets', () => {
+    const dir = tmpDir('lmr-clear-');
+    try {
+      const before = loadConfig({ LMR_DATA_DIR: dir });
+      const store = createDataStore(dir);
+      store.createUser({ username: 'alice', passwordHash: 'hash' });
+      store.upsertHost({ nodeId: 'node-1', username: 'alice', host: '127.0.0.1', port: 1234, token: 't', models: [] });
+      store.logUsage({ username: 'alice', model: 'm', host: 'node-1' });
+
+      const result = clearServerData({ dataDir: dir });
+      assert.strictEqual(result.removed, true);
+      assert.strictEqual(fs.existsSync(dir), false, 'the whole data dir must be gone');
+
+      const after = loadConfig({ LMR_DATA_DIR: dir });
+      assert.notStrictEqual(after.signupKey, before.signupKey, 'signup key must be regenerated');
+      assert.notStrictEqual(after.sessionSecret, before.sessionSecret, 'session secret must be regenerated');
+
+      const fresh = createDataStore(dir);
+      assert.deepStrictEqual(Object.keys(fresh.users), []);
+      assert.deepStrictEqual(Object.keys(fresh.hosts), []);
+      assert.deepStrictEqual(fresh.usage, []);
+    } finally {
+      rmrf(dir);
+    }
+  });
+
+  await test('clearServerData dry run and a missing dir both delete nothing', () => {
+    const dir = tmpDir('lmr-clear-dry-');
+    const missing = path.join(dir, 'missing');
+    try {
+      fs.writeFileSync(path.join(dir, 'users.json'), '{}');
+      const dry = clearServerData({ dataDir: dir, dryRun: true });
+      assert.strictEqual(dry.removed, false);
+      assert.ok(fs.existsSync(path.join(dir, 'users.json')));
+
+      const none = clearServerData({ dataDir: missing });
+      assert.strictEqual(none.exists, false);
+      assert.strictEqual(none.removed, false);
+    } finally {
+      rmrf(dir);
+    }
+  });
+
+  await test('clearUpdateState removes the auto-update log/state but respects the update lock', () => {
+    const root = tmpDir('lmr-clear-update-');
+    try {
+      const dir = path.join(root, '.localmodelrouter');
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'update-state.json'), '{}');
+      fs.writeFileSync(path.join(dir, 'auto-update.log'), 'log');
+
+      let result = clearUpdateState(root, { dryRun: true });
+      assert.deepStrictEqual(result.removed.sort(), ['auto-update.log', 'update-state.json']);
+      assert.ok(fs.existsSync(path.join(dir, 'auto-update.log')), 'dry run must keep files');
+
+      result = clearUpdateState(root);
+      assert.strictEqual(result.skipped, null);
+      assert.strictEqual(fs.existsSync(dir), false);
+
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'updates.lock'), '{}');
+      fs.writeFileSync(path.join(dir, 'auto-update.log'), 'log');
+      result = clearUpdateState(root);
+      assert.ok(result.skipped, 'must skip while an update is running');
+      assert.ok(fs.existsSync(path.join(dir, 'auto-update.log')));
+    } finally {
+      rmrf(root);
+    }
+  });
+
+  await test('clear CLI parses flags and refuses unsafe resets', async () => {
+    assert.deepStrictEqual(parseArgs(['--confirm', '--preview']), {
+      confirm: true,
+      preview: true,
+      ignoreRunning: false,
+      help: false,
+    });
+    assert.deepStrictEqual(parseArgs(['confirm', 'preview']), {
+      confirm: true,
+      preview: true,
+      ignoreRunning: false,
+      help: false,
+    });
+    assert.deepStrictEqual(parseArgs(['--yes', '--dry-run', '--force']), {
+      confirm: true,
+      preview: true,
+      ignoreRunning: true,
+      help: false,
+    });
+    assert.throws(() => parseArgs(['--bogus']));
+
+    const dir = tmpDir('lmr-clear-cli-');
+    const repo = tmpDir('lmr-clear-repo-');
+    try {
+      fs.writeFileSync(path.join(dir, 'users.json'), '{}');
+      const env = { LMR_DATA_DIR: dir };
+      const deps = { repoRoot: repo, isServerRunning: async () => false };
+
+      let code = await runCli(['--yes'], env, { ...deps, isServerRunning: async () => true });
+      assert.strictEqual(code, 1, 'must refuse while the server is running');
+      assert.ok(fs.existsSync(path.join(dir, 'users.json')));
+
+      code = await runCli([], env, { ...deps, isTTY: false });
+      assert.strictEqual(code, 1, 'must require --yes without a TTY');
+      assert.ok(fs.existsSync(path.join(dir, 'users.json')));
+
+      code = await runCli(['--dry-run'], env, deps);
+      assert.strictEqual(code, 0);
+      assert.ok(fs.existsSync(path.join(dir, 'users.json')));
+
+      code = await runCli(['--yes'], env, deps);
+      assert.strictEqual(code, 0);
+      assert.strictEqual(fs.existsSync(dir), false);
+    } finally {
+      rmrf(dir);
+      rmrf(repo);
+    }
   });
 
   console.log('Auto-update safety (regression: restart loop / fork bomb)');
