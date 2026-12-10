@@ -71,7 +71,7 @@ function createApp({ config, saveConfig, serverClient, modelMap, registrySync, a
     // stuck in a half-configured state after reload.
     let login;
     try {
-      login = await serverClient.login(requestedUsername || existing.username || null, nextApiKey, {
+      login = await serverClient.login(requestedUsername, nextApiKey, {
         serverIp: String(serverIp).trim(),
         serverPort: port,
       });
