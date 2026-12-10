@@ -1364,6 +1364,80 @@ setTimeout(() => process.exit(0), 8000);
     }
   });
 
+  await test('with no allow-list saved, a remote key reaches all its owner models', async () => {
+    const http = require('http');
+    const { createRemoteApp } = require('../packages/server/src/remote/remote-app');
+    const dir = tmpDir('lmr-remote-default-');
+    let upstream = null;
+    try {
+      upstream = http.createServer((req, res) => {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.write(
+          'data: {"id":"c1","model":"m1","choices":[{"index":0,"delta":{"role":"assistant","content":"yo"},"finish_reason":null}]}\n\n'
+        );
+        res.write(
+          'data: {"id":"c1","model":"m1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}\n\n'
+        );
+        res.write('data: [DONE]\n\n');
+        res.end();
+      });
+      await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+
+      const store = createDataStore(dir);
+      store.createUser({ username: 'iris' });
+      const { token: remoteToken } = store.mintRemoteKey('iris');
+      // Deliberately no setRemoteModels call: a fresh setup.
+      const registry = new Registry(store);
+      registry.registerHost({
+        nodeId: 'iris-1',
+        username: 'iris',
+        host: '127.0.0.1',
+        port: upstream.address().port,
+        token: 'ht',
+        models: [{ model: 'm1' }, { model: 'm2' }],
+      });
+      store.createUser({ username: 'jack' });
+      registry.registerHost({
+        nodeId: 'jack-1',
+        username: 'jack',
+        host: '127.0.0.1',
+        port: upstream.address().port,
+        token: 'ht2',
+        models: [{ model: 'jack-model' }],
+      });
+
+      const app = createRemoteApp({ store, registry, proxyTimeoutMs: 5000, mediaTimeoutMs: 5000 });
+      const server = http.createServer(app);
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const base = `http://127.0.0.1:${server.address().port}`;
+      try {
+        let res = await fetch(`${base}/v1/models`, {
+          headers: { Authorization: `Bearer ${remoteToken}` },
+        });
+        const listed = await res.json();
+        assert.deepStrictEqual(listed.data.map((m) => m.id).sort(), ['m1', 'm2']);
+
+        res = await fetch(`${base}/v1/chat/completions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${remoteToken}` },
+          body: JSON.stringify({ model: 'm2', messages: [{ role: 'user', content: 'hi' }] }),
+        });
+        assert.strictEqual(res.status, 200);
+
+        // Another user's model is still out of reach.
+        res = await fetch(`${base}/v1/models`, {
+          headers: { Authorization: `Bearer ${remoteToken}` },
+        });
+        assert.ok(!(await res.json()).data.some((m) => m.id === 'jack-model'));
+      } finally {
+        await new Promise((resolve) => server.close(resolve));
+      }
+    } finally {
+      if (upstream) await new Promise((resolve) => upstream.close(resolve));
+      rmrf(dir);
+    }
+  });
+
   console.log('LAN model ownership');
   await test('a LAN API token only reaches models its owner hosts', async () => {
     const http = require('http');
