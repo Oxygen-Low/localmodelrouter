@@ -483,6 +483,7 @@ async function sendChat() {
           if (typeof reasoning === 'string' && reasoning.length) {
             startReasoning(turn);
             turn.reasoningNode.appendData(reasoning);
+            followReasoning(turn);
             scrollChat();
           }
           if (delta.content) {
