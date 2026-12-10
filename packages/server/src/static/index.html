@@ -50,39 +50,74 @@
 
     <!-- Dashboard -->
     <section id="dashboard-view" class="hidden">
-      <div class="stats" id="stats"></div>
-
-      <h2>Models</h2>
-      <div class="table-wrap">
-        <table id="models-table">
-          <thead>
-            <tr><th>Model</th><th>Hosts</th><th>Status</th></tr>
-          </thead>
-          <tbody></tbody>
-        </table>
+      <div class="tabs view-tabs">
+        <button type="button" id="view-tab-overview" class="tab active">Overview</button>
+        <button type="button" id="view-tab-chat" class="tab">Chat / Test</button>
       </div>
 
-      <h2>Hosts</h2>
-      <div class="table-wrap">
-        <table id="hosts-table">
-          <thead>
-            <tr><th>Host IP</th><th>Port</th><th>Models</th><th>Last seen</th><th>Status</th></tr>
-          </thead>
-          <tbody></tbody>
-        </table>
+      <div id="view-overview">
+        <div class="stats" id="stats"></div>
+
+        <h2>Models</h2>
+        <div class="table-wrap">
+          <table id="models-table">
+            <thead>
+              <tr><th>Model</th><th>Hosts</th><th>Status</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+
+        <h2>Hosts</h2>
+        <div class="table-wrap">
+          <table id="hosts-table">
+            <thead>
+              <tr><th>Host IP</th><th>Port</th><th>Models</th><th>Last seen</th><th>Status</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+
+        <h2>Usage — who used what</h2>
+        <div class="table-wrap">
+          <table id="usage-table">
+            <thead>
+              <tr>
+                <th>Time</th><th>User</th><th>Model</th><th>Host</th>
+                <th>Format</th><th>In</th><th>Out</th><th>Status</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
       </div>
 
-      <h2>Usage — who used what</h2>
-      <div class="table-wrap">
-        <table id="usage-table">
-          <thead>
-            <tr>
-              <th>Time</th><th>User</th><th>Model</th><th>Host</th>
-              <th>Format</th><th>In</th><th>Out</th><th>Status</th>
-            </tr>
-          </thead>
-          <tbody></tbody>
-        </table>
+      <div id="view-chat" class="hidden">
+        <div class="chat-panel">
+          <div class="chat-toolbar">
+            <label class="chat-field">Model
+              <select id="chat-model" disabled>
+                <option value="">No online models</option>
+              </select>
+            </label>
+            <button type="button" id="chat-clear" class="secondary">Clear</button>
+          </div>
+
+          <details class="chat-system">
+            <summary>System prompt (optional)</summary>
+            <textarea id="chat-system" rows="2" placeholder="Instructions sent before the conversation…"></textarea>
+          </details>
+
+          <div id="chat-log" class="chat-log">
+            <p class="muted chat-empty">Pick a model, then send a message to test the pool.</p>
+          </div>
+
+          <form id="chat-form" class="chat-input-row">
+            <textarea id="chat-input" rows="2" placeholder="Type a message… Enter to send, Shift+Enter for a new line"></textarea>
+            <button type="submit" id="chat-send" disabled>Send</button>
+          </form>
+          <p id="chat-status" class="muted small"></p>
+        </div>
       </div>
     </section>
   </main>

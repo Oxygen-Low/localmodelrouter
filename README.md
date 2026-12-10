@@ -50,6 +50,10 @@ username, and you'll get your API token. The key is also saved in the server's
 data directory (`signup-key`) so it survives restarts and updates; hand it to
 whoever should be allowed to join.
 
+Once signed in, the dashboard has an **Overview** tab (hosts, pooled models,
+usage) and a **Chat / Test** tab: pick an online model, optionally add a system
+prompt, and chat with the pool right from the browser to verify a model works.
+
 ## How it works
 
 ```
@@ -141,6 +145,7 @@ touched.
 | `POST /api/hosts/:id/deregister` | Remove a node |
 | `GET /api/hosts` | All hosts, models, and status (dashboard) |
 | `GET /api/usage` | Who used what |
+| `POST /api/chat` | Chat test tab proxy (session cookie, OpenAI Chat body) |
 | `GET /v1/models` | Pooled models with the hosting node |
 | `POST /v1/messages` | Anthropic Messages proxy (streams) |
 | `POST /v1/chat/completions` | OpenAI Chat proxy (streams) |

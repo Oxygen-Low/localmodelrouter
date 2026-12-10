@@ -1,6 +1,7 @@
 'use strict';
 
-// Server dashboard: login, pooled models + hosts, and usage ("who used what").
+// Server dashboard: login, pooled models + hosts, usage ("who used what"),
+// and a chat/test tab to talk to a pooled model.
 
 const els = {
   loginView: document.getElementById('login-view'),
@@ -23,6 +24,18 @@ const els = {
   hostsBody: document.querySelector('#hosts-table tbody'),
   usageBody: document.querySelector('#usage-table tbody'),
   stats: document.getElementById('stats'),
+  viewTabOverview: document.getElementById('view-tab-overview'),
+  viewTabChat: document.getElementById('view-tab-chat'),
+  viewOverview: document.getElementById('view-overview'),
+  viewChat: document.getElementById('view-chat'),
+  chatModel: document.getElementById('chat-model'),
+  chatSystem: document.getElementById('chat-system'),
+  chatLog: document.getElementById('chat-log'),
+  chatForm: document.getElementById('chat-form'),
+  chatInput: document.getElementById('chat-input'),
+  chatSend: document.getElementById('chat-send'),
+  chatClear: document.getElementById('chat-clear'),
+  chatStatus: document.getElementById('chat-status'),
 };
 
 let sessionToken = null; // server session cookie is sent automatically by fetch
@@ -227,6 +240,214 @@ function renderUsage(logs) {
   }
 }
 
+// ---- Dashboard view tabs -------------------------------------------------
+
+function showViewTab(name) {
+  const chat = name === 'chat';
+  els.viewTabOverview.classList.toggle('active', !chat);
+  els.viewTabChat.classList.toggle('active', chat);
+  els.viewOverview.classList.toggle('hidden', chat);
+  els.viewChat.classList.toggle('hidden', !chat);
+  if (chat) els.chatInput.focus();
+}
+
+els.viewTabOverview.addEventListener('click', () => showViewTab('overview'));
+els.viewTabChat.addEventListener('click', () => showViewTab('chat'));
+
+// ---- Chat / test ---------------------------------------------------------
+
+const chat = {
+  history: [], // [{ role, content }] sent back to the model
+  streaming: false,
+  controller: null,
+  modelsSignature: null,
+};
+
+function renderChatModels(hosts) {
+  const models = [];
+  for (const h of hosts) {
+    if (h.status !== 'online') continue;
+    for (const m of h.models || []) {
+      if (m.model && !models.includes(m.model)) models.push(m.model);
+    }
+  }
+  models.sort();
+  const signature = models.join('\n');
+  if (signature === chat.modelsSignature) return;
+  chat.modelsSignature = signature;
+
+  const previous = els.chatModel.value;
+  els.chatModel.innerHTML = '';
+  if (models.length === 0) {
+    const opt = document.createElement('option');
+    opt.value = '';
+    opt.textContent = 'No online models';
+    els.chatModel.appendChild(opt);
+    els.chatModel.disabled = true;
+  } else {
+    for (const id of models) {
+      const opt = document.createElement('option');
+      opt.value = id;
+      opt.textContent = id;
+      els.chatModel.appendChild(opt);
+    }
+    els.chatModel.disabled = false;
+    if (models.includes(previous)) els.chatModel.value = previous;
+  }
+  updateChatControls();
+}
+
+function updateChatControls() {
+  els.chatSend.disabled = chat.streaming || els.chatModel.disabled || !els.chatModel.value;
+  els.chatSend.textContent = chat.streaming ? 'Sending…' : 'Send';
+}
+
+function scrollChat() {
+  const log = els.chatLog;
+  // Follow the stream only while the user is already near the bottom.
+  if (log.scrollHeight - log.scrollTop - log.clientHeight < 80) log.scrollTop = log.scrollHeight;
+}
+
+function addChatBubble(className, text) {
+  const empty = els.chatLog.querySelector('.chat-empty');
+  if (empty) empty.remove();
+  const bubble = document.createElement('div');
+  bubble.className = `msg ${className}`;
+  bubble.textContent = text;
+  els.chatLog.appendChild(bubble);
+  scrollChat();
+  return bubble;
+}
+
+function resetChat() {
+  if (chat.controller) chat.controller.abort();
+  chat.history = [];
+  chat.streaming = false;
+  chat.controller = null;
+  els.chatLog.innerHTML = '<p class="muted chat-empty">Pick a model, then send a message to test the pool.</p>';
+  els.chatStatus.textContent = '';
+  updateChatControls();
+}
+
+els.chatClear.addEventListener('click', resetChat);
+els.chatModel.addEventListener('change', updateChatControls);
+
+els.chatForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  sendChat();
+});
+
+els.chatInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    els.chatForm.requestSubmit();
+  }
+});
+
+async function sendChat() {
+  if (chat.streaming) return;
+  const text = els.chatInput.value.trim();
+  const model = els.chatModel.value;
+  if (!text) return;
+  if (!model) {
+    els.chatStatus.textContent = 'No online model to talk to.';
+    return;
+  }
+
+  els.chatInput.value = '';
+  chat.history.push({ role: 'user', content: text });
+  addChatBubble('user', text);
+
+  const messages = [];
+  const system = els.chatSystem.value.trim();
+  if (system) messages.push({ role: 'system', content: system });
+  messages.push(...chat.history);
+
+  const bubble = addChatBubble('assistant typing', '');
+  let answer = '';
+  const controller = new AbortController();
+  chat.streaming = true;
+  chat.controller = controller;
+  els.chatStatus.textContent = `Streaming from ${model}…`;
+  updateChatControls();
+
+  try {
+    const res = await fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({ model, messages, stream: true }),
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error((body.error && body.error.message) || `HTTP ${res.status}`);
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      let idx;
+      while ((idx = buf.indexOf('\n')) !== -1) {
+        let line = buf.slice(0, idx);
+        buf = buf.slice(idx + 1);
+        if (line.endsWith('\r')) line = line.slice(0, -1);
+        if (!line.startsWith('data:')) continue;
+        const data = line.slice(5).trim();
+        if (!data || data === '[DONE]') continue;
+        let chunk;
+        try {
+          chunk = JSON.parse(data);
+        } catch {
+          continue;
+        }
+        if (chunk.error) throw new Error(chunk.error.message || 'upstream error');
+        const delta = chunk.choices && chunk.choices[0] && chunk.choices[0].delta;
+        if (delta && delta.content) {
+          answer += delta.content;
+          bubble.textContent = answer;
+          bubble.classList.remove('typing');
+          scrollChat();
+        }
+      }
+    }
+
+    if (chat.controller !== controller) return; // cleared while streaming
+    bubble.classList.remove('typing');
+    if (answer) {
+      chat.history.push({ role: 'assistant', content: answer });
+      els.chatStatus.textContent = '';
+    } else {
+      chat.history.pop(); // nothing was answered; forget the user message
+      bubble.remove();
+      addChatBubble('error', 'The model returned an empty response.');
+    }
+  } catch (err) {
+    bubble.classList.remove('typing');
+    if (err.name === 'AbortError') {
+      bubble.remove(); // Clear already reset the conversation
+    } else if (chat.controller === controller) {
+      if (answer) {
+        chat.history.push({ role: 'assistant', content: answer });
+      } else {
+        chat.history.pop();
+        bubble.remove();
+      }
+      addChatBubble('error', err.message || String(err));
+      els.chatStatus.textContent = '';
+    }
+  } finally {
+    if (chat.controller === controller) {
+      chat.streaming = false;
+      chat.controller = null;
+      updateChatControls();
+    }
+  }
+}
+
 async function refresh() {
   if (!signedIn) return;
   try {
@@ -238,6 +459,7 @@ async function refresh() {
     renderModels(hosts);
     renderHosts(hosts);
     renderUsage(usageRes.logs || []);
+    renderChatModels(hosts);
 
     const online = hosts.filter((h) => h.status === 'online').length;
     const models = new Set();

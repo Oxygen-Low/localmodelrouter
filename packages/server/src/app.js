@@ -195,6 +195,10 @@ function createApp({ store, registry, usageLogger, proxy, middleware, sessionSec
   app.post('/v1/messages', middleware.requireBearer, asyncHandler(proxy.handleMessages));
   app.post('/v1/chat/completions', middleware.requireBearer, asyncHandler(proxy.handleChatCompletions));
 
+  // Dashboard chat/test tab: the same OpenAI-compatible proxy, but
+  // authenticated by the session cookie instead of a bearer token.
+  app.post('/api/chat', middleware.requireSession, asyncHandler(proxy.handleChatCompletions));
+
   // ---- Dashboard (static) ------------------------------------------------
 
   app.get('/api/health', (req, res) => res.json({ status: 'ok' }));

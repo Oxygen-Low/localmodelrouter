@@ -155,6 +155,26 @@ async function main() {
   });
   assert('invalid port rejected', badHost.status === 400, String(badHost.status));
 
+  // 8. Dashboard chat/test proxy: the session cookie is enough, no bearer token.
+  res = await fetch(`${SERVER}/api/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: cookie },
+    body: JSON.stringify({ model: 'fake-ollama:latest', messages: [{ role: 'user', content: 'chat tab test' }] }),
+  });
+  const chatBody = await res.json();
+  assert(
+    'dashboard chat proxy works with the session cookie',
+    res.ok && chatBody.choices && chatBody.choices[0].message.content.trim() === 'chat tab test',
+    JSON.stringify(chatBody)
+  );
+
+  res = await fetch(`${SERVER}/api/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: 'fake-ollama:latest', messages: [{ role: 'user', content: 'hi' }] }),
+  });
+  assert('dashboard chat requires auth', res.status === 401, String(res.status));
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed > 0 ? 1 : 0);
 }

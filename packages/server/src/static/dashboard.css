@@ -63,7 +63,7 @@ label {
   color: var(--muted);
 }
 
-input {
+input, select, textarea {
   width: 100%;
   padding: 9px 11px;
   margin-top: 4px;
@@ -72,7 +72,12 @@ input {
   border-radius: 8px;
   color: var(--text);
   font-size: 14px;
+  font-family: inherit;
 }
+
+textarea { resize: vertical; }
+
+select:disabled, textarea:disabled, input:disabled { opacity: .55; }
 
 button {
   background: var(--accent);
@@ -193,3 +198,85 @@ button.secondary {
   border: 1px solid var(--border);
   color: var(--text);
 }
+
+button:disabled { opacity: .5; cursor: not-allowed; filter: none; }
+
+/* ---- Dashboard view tabs ---------------------------------------------- */
+
+.view-tabs { margin-bottom: 20px; }
+
+/* ---- Chat / test tab -------------------------------------------------- */
+
+.chat-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 16px;
+}
+
+.chat-toolbar { display: flex; align-items: flex-end; gap: 12px; }
+.chat-field { flex: 1; max-width: 380px; margin: 0; }
+.chat-toolbar button { height: 38px; }
+
+.chat-system summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.chat-system textarea { margin-top: 8px; }
+
+.chat-log {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 240px;
+  max-height: 55vh;
+  overflow-y: auto;
+  padding: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.chat-empty { margin: auto; font-size: 13px; text-align: center; }
+
+.msg {
+  max-width: 85%;
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 14px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.msg.user {
+  align-self: flex-end;
+  background: var(--accent);
+  color: #fff;
+  border-bottom-right-radius: 3px;
+}
+.msg.assistant {
+  align-self: flex-start;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-bottom-left-radius: 3px;
+}
+.msg.assistant.typing::after {
+  content: '▍';
+  animation: chat-blink 1s steps(2, start) infinite;
+}
+.msg.error {
+  align-self: stretch;
+  max-width: none;
+  background: rgba(248, 81, 73, .12);
+  border: 1px solid rgba(248, 81, 73, .4);
+  color: var(--bad);
+  font-size: 13px;
+}
+
+@keyframes chat-blink { 50% { opacity: 0; } }
+
+.chat-input-row { display: flex; align-items: flex-end; gap: 10px; }
+.chat-input-row textarea { flex: 1; margin: 0; }
+.chat-input-row button { height: 40px; flex: none; }
+
+#chat-status { margin: 0; min-height: 16px; }
