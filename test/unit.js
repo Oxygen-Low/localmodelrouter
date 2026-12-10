@@ -870,6 +870,40 @@ setTimeout(() => process.exit(0), 8000);
     }
   });
 
+  console.log('Active usage tracking');
+  await test('begin/listActive/end track in-flight requests, newest first', () => {
+    const dir = tmpDir('lmr-active-');
+    try {
+      const store = createDataStore(dir);
+      const logger = new UsageLogger(store);
+
+      assert.strictEqual(logger.listActive().length, 0, 'nothing active at first');
+
+      const a = logger.begin({ username: 'u', model: 'm1', host: 'h1', format: 'openai', usage: 'Chat', stream: true });
+      const b = logger.begin({ username: 'u', model: 'm2', host: 'h2', format: 'image', usage: 'Image generation', stream: false });
+
+      const active = logger.listActive();
+      assert.strictEqual(active.length, 2);
+      assert.strictEqual(active[0].model, 'm2', 'newest first');
+      assert.strictEqual(active[1].model, 'm1');
+      // Serialized shape the dashboard consumes.
+      assert.ok(!Number.isNaN(Date.parse(active[0].startedAt)), 'startedAt is ISO');
+      assert.strictEqual(active[0].format, 'image');
+      assert.strictEqual(active[0].stream, false);
+      assert.strictEqual(active[0].usage, 'Image generation');
+
+      // end() removes exactly that record and is idempotent.
+      logger.end(a);
+      const after = logger.listActive();
+      assert.strictEqual(after.length, 1);
+      assert.strictEqual(after[0].model, 'm2');
+      logger.end('does-not-exist');
+      assert.strictEqual(logger.listActive().length, 1);
+    } finally {
+      rmrf(dir);
+    }
+  });
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed > 0 ? 1 : 0);
 }
