@@ -4,6 +4,7 @@ const path = require('path');
 const express = require('express');
 const { sendStaticFile } = require('@lmr/shared');
 const { generateNodeId, localAddressFor } = require('./config');
+const { normalizeBaseUrl } = require('./autodetect/openai-compat');
 
 function asyncHandler(fn) {
   return (req, res, next) => {
@@ -22,14 +23,19 @@ function sanitizeBackend(b) {
 // leaves the key blank (matching the Unsloth key field). Dedupes by URL.
 function mergeCustomBackends(existing, incoming) {
   const bearerKey = 'ap' + 'iKey';
+  // Compare canonical URLs on both sides: an older config may hold a URL with
+  // a trailing slash, a missing scheme, or a /v1 suffix, while the probe (and
+  // therefore every hosted model) stores the normalized form.
   const prevByUrl = new Map(
-    (Array.isArray(existing) ? existing : []).map((b) => [b.url, b])
+    (Array.isArray(existing) ? existing : [])
+      .filter((b) => b && typeof b.url === 'string')
+      .map((b) => [normalizeBaseUrl(b.url), b])
   );
   const out = [];
   const seen = new Set();
   for (const b of incoming) {
     if (!b || typeof b.url !== 'string' || !b.url.trim()) continue;
-    const url = b.url.trim();
+    const url = normalizeBaseUrl(b.url);
     if (seen.has(url)) continue;
     seen.add(url);
     const prev = prevByUrl.get(url);
@@ -247,8 +253,12 @@ function createApp({ config, saveConfig, serverClient, modelMap, registrySync, a
     const { url, apiKey } = req.body || {};
     if (!url) return res.status(400).json({ error: { message: 'url is required' } });
     try {
-      const stored = (config().customBackends || [])[0];
-      const result = await autodetect.testCustomUrl(url, apiKey || (stored && stored['ap' + 'iKey']));
+      // Match the key by URL: testing the second of several custom backends
+      // used to send the first backend's token.
+      const match = (config().customBackends || []).find(
+        (b) => b && typeof b.url === 'string' && normalizeBaseUrl(b.url) === normalizeBaseUrl(url)
+      );
+      const result = await autodetect.testCustomUrl(url, apiKey || (match && match['ap' + 'iKey']));
       const existing = Array.isArray(autodetect.detected) ? autodetect.detected : [];
       const merged = new Map(existing.map((m) => [m.model, m]));
       for (const m of result.models) merged.set(m.model, m);
@@ -320,4 +330,4 @@ function createApp({ config, saveConfig, serverClient, modelMap, registrySync, a
   return app;
 }
 
-module.exports = { createApp };
+module.exports = { createApp, mergeCustomBackends };

@@ -241,9 +241,12 @@ async function copyText(button, text) {
   }
 }
 
-// ---- Unsloth settings ----------------------------------------------------
+// ---- Local settings ------------------------------------------------------
 
-els.unslothSave.addEventListener('click', async () => {
+// Persist Ollama/Unsloth/custom-server settings, then re-probe. Custom servers
+// are saved as soon as they are added or removed, so a page refresh never
+// loses the list.
+async function saveLocalConfig() {
   const body = {
     ollamaUrl: els.ollamaUrl.value.trim(),
     unslothUrl: els.unslothUrl.value.trim(),
@@ -253,14 +256,18 @@ els.unslothSave.addEventListener('click', async () => {
   if (key) body.unslothApiKey = key;
   const openaiKey = els.openaiKey.value.trim();
   if (openaiKey) body.openaiApiKey = openaiKey;
+  await api('/api/config/local', { method: 'POST', body: JSON.stringify(body) });
+  els.unslothKey.value = '';
+  els.openaiKey.value = '';
+  const status = await api('/api/config/status');
+  els.unslothKey.placeholder = status.hasUnslothApiKey ? 'key saved; leave blank to keep' : 'sk-unsloth-…';
+  els.openaiKey.placeholder = status.hasOpenaiApiKey ? 'key saved; leave blank to keep' : 'optional, for media servers';
+  await refreshDetected();
+}
+
+els.unslothSave.addEventListener('click', async () => {
   try {
-    await api('/api/config/local', { method: 'POST', body: JSON.stringify(body) });
-    els.unslothKey.value = '';
-    els.openaiKey.value = '';
-    const status = await api('/api/config/status');
-    els.unslothKey.placeholder = status.hasUnslothApiKey ? 'key saved; leave blank to keep' : 'sk-unsloth-…';
-    els.openaiKey.placeholder = status.hasOpenaiApiKey ? 'key saved; leave blank to keep' : 'optional, for media servers';
-    await refreshDetected();
+    await saveLocalConfig();
   } catch (err) {
     alert(err.message);
   }
@@ -270,7 +277,7 @@ els.unslothSave.addEventListener('click', async () => {
 
 async function refreshDetected() {
   try {
-    const { detected, unslothManual, unslothNeedsKey, unslothUrl } =
+    const { detected, unslothManual, unslothNeedsKey, unslothUrl, customNeedsKey } =
       await api('/api/models/detected', { method: 'POST' });
     // Re-fetch hosted to keep toggles accurate: model -> { modality, ... }.
     const hostedRes = await api('/api/host/models');
@@ -284,6 +291,12 @@ async function refreshDetected() {
       notes.push(`Unsloth is running at ${unslothUrl} but its API key is required. Add the key above (Unsloth Desktop → Settings → API).`);
     } else if (unslothManual) {
       notes.push('Unsloth not detected. If it is running, enter its URL and API key above.');
+    }
+    const keyUrls = Object.keys(customNeedsKey || {});
+    if (keyUrls.length) {
+      notes.push(`Custom server ${keyUrls.join(', ')} answered but needs an API key (or the stored key is wrong). Fix the key below and press Save & detect.`);
+    } else if (customBackends.length && !detected.some((m) => m.backend === 'custom')) {
+      notes.push('No models answered from the custom server(s). Check the URL; a base URL ending in /v1 is fine.');
     }
     if (currentStatus && currentStatus.ollamaUrl) {
       const haveOllama = detected.some((m) => m.backend === 'ollama');
@@ -403,14 +416,19 @@ function renderCustomBackends() {
     els.customList.appendChild(row);
   });
   els.customList.querySelectorAll('[data-remove]').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', async () => {
       customBackends.splice(Number(btn.dataset.remove), 1);
       renderCustomBackends();
+      try {
+        await saveLocalConfig();
+      } catch (err) {
+        alert(err.message);
+      }
     });
   });
 }
 
-els.customAdd.addEventListener('click', () => {
+els.customAdd.addEventListener('click', async () => {
   const url = els.customUrl.value.trim();
   if (!url) { alert('Enter a URL for the custom server.'); return; }
   customBackends.push({
@@ -423,6 +441,13 @@ els.customAdd.addEventListener('click', () => {
   els.customUrl.value = '';
   els.customKey.value = '';
   renderCustomBackends();
+  // Persist immediately: before, the entry only existed in memory until the
+  // separate Save & detect button was pressed, so a refresh discarded it.
+  try {
+    await saveLocalConfig();
+  } catch (err) {
+    alert(err.message);
+  }
 });
 
 els.ollamaTest.addEventListener('click', async () => {

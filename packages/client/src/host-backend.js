@@ -8,6 +8,7 @@ const {
   MEDIA_PATHS,
   normalizeModality,
 } = require('@lmr/shared');
+const { normalizeBaseUrl } = require('./autodetect/openai-compat');
 
 const HOST_TIMEOUT_MS = 120000;
 // Video generation can take many minutes; media requests get their own budget.
@@ -233,7 +234,13 @@ function backendKey(target, getConfig) {
   if (target.backend === 'unsloth') return cfg.unslothApiKey;
   if (target.backend === 'openai') return cfg.openaiApiKey;
   if (target.backend === 'custom') {
-    const match = (cfg.customBackends || []).find((b) => b && b.url === target.backendUrl);
+    // The stored config keeps the URL as the user entered it; models carry the
+    // normalized backendUrl from the probe. Compare canonical forms so a
+    // trailing slash, missing scheme, or /v1 suffix does not drop the token.
+    const wanted = normalizeBaseUrl(target.backendUrl);
+    const match = (cfg.customBackends || []).find(
+      (b) => b && typeof b.url === 'string' && normalizeBaseUrl(b.url) === wanted
+    );
     return match ? match['ap' + 'iKey'] : null;
   }
   return null;

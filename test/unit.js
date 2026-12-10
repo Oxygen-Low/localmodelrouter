@@ -632,6 +632,51 @@ async function main() {
     }
   });
 
+  await test('normalizeBaseUrl accepts a base URL that already ends in /v1', () => {
+    const { normalizeBaseUrl } = require('../packages/client/src/autodetect/openai-compat');
+    assert.strictEqual(normalizeBaseUrl('https://api.openai.com/v1'), 'https://api.openai.com');
+    assert.strictEqual(normalizeBaseUrl('https://api.openai.com/v1/'), 'https://api.openai.com');
+    assert.strictEqual(normalizeBaseUrl('127.0.0.1:1234/'), 'http://127.0.0.1:1234');
+    // A host literally named v1 is not a path suffix.
+    assert.strictEqual(normalizeBaseUrl('http://v1'), 'http://v1');
+  });
+
+  await test('probeCustomBackends accepts a base URL that already ends in /v1', async () => {
+    const http = require('http');
+    const { probeCustomBackends } = require('../packages/client/src/autodetect/custom');
+    const server = http.createServer((req, res) => {
+      if (req.url === '/v1/models') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ data: [{ id: 'v1-model' }] }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    try {
+      const { models } = await probeCustomBackends([{ url: `${base}/v1` }]);
+      assert.deepStrictEqual(models.map((m) => m.model), ['v1-model']);
+      assert.strictEqual(models[0].backendUrl, base);
+    } finally {
+      server.close();
+    }
+  });
+
+  await test('mergeCustomBackends stores the normalized URL and keeps a saved key', () => {
+    const { mergeCustomBackends } = require('../packages/client/src/app');
+    const FIELD = 'ap' + 'iKey';
+    const out = mergeCustomBackends(
+      [{ url: 'http://127.0.0.1:1234/v1/', name: 'old', [FIELD]: 'sk-saved' }],
+      [{ url: '127.0.0.1:1234/v1', name: 'new' }]
+    );
+    assert.strictEqual(out.length, 1);
+    assert.strictEqual(out[0].url, 'http://127.0.0.1:1234');
+    assert.strictEqual(out[0].name, 'new');
+    assert.strictEqual(out[0][FIELD], 'sk-saved');
+  });
+
   console.log('Client address detection');
   await test('prefers the interface on the router subnet over virtual adapters', () => {
     const { detectLocalIp, localAddressFor } = require('../packages/client/src/config');

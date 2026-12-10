@@ -6,10 +6,16 @@
 
 const { OPENAI_COMPAT_PROBE_TIMEOUT_MS } = require('@lmr/shared');
 
-// Turn "localhost:8888", "http://host/", "https://host" into "https?://host".
+// Turn "localhost:8888", "http://host/", "https://host/v1" into "https?://host".
+// Users commonly paste a base URL that already includes the API version
+// (OpenAI, LM Studio, vLLM and llama.cpp docs all show it with /v1), and every
+// caller here appends /v1/... itself, so drop that suffix. Otherwise the probe
+// hits /v1/v1/models and finds nothing.
 function normalizeBaseUrl(url) {
   let base = String(url || '').trim().replace(/\/+$/, '');
   if (!/^https?:\/\//i.test(base)) base = `http://${base}`;
+  const versioned = base.match(/^(https?:\/\/[^/]+)\/v1$/i);
+  if (versioned) base = versioned[1];
   return base;
 }
 

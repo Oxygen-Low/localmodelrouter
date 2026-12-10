@@ -282,7 +282,10 @@ async function main() {
     apiKey: 'host-secret',
     openaiApiKey: 'sk-openai',
     unslothApiKey: 'sk-unsloth',
-    customBackends: [{ url: upstreamServer.url, apiKey: 'sk-custom' }],
+    // Stored the way a user may have entered it (version suffix, trailing
+    // slash): the host backend must still find this key for the normalized
+    // model backendUrl.
+    customBackends: [{ url: `${upstreamServer.url}/v1/`, apiKey: 'sk-custom' }],
   };
   const hostApp = express();
   hostApp.use(express.json());
