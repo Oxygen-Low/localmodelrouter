@@ -91,11 +91,12 @@ function createApp({ store, registry, usageLogger, proxy, middleware, sessionSec
 
   app.post('/api/login', (req, res) => {
     const { username, token } = req.body || {};
-    if (!username || !token) {
-      return res.status(400).json({ error: { message: 'username and token are required' } });
+    if (!token) {
+      return res.status(400).json({ error: { message: 'token is required' } });
     }
     const user = store.getUserByToken(token);
-    if (!user || user.username !== username) {
+    // username is optional: clients that only know the token can omit it.
+    if (!user || (username && user.username !== username)) {
       return res.status(401).json({ error: { message: 'invalid credentials' } });
     }
     const signed = signValue(user.username, sessionSecret);

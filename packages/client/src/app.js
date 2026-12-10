@@ -39,7 +39,12 @@ function createApp({ config, saveConfig, serverClient, modelMap, registrySync, a
       hostPort: cfg.hostPort,
       nodeId: cfg.nodeId,
       apiKey: cfg.apiKey ? `${cfg.apiKey.slice(0, 10)}…` : null,
+      hasApiKey: !!cfg.apiKey,
+      loggedIn: !!(cfg.serverIp && cfg.apiKey),
       username: cfg.username,
+      ollamaUrl: cfg.ollamaUrl,
+      unslothUrl: cfg.unslothUrl,
+      hasUnslothApiKey: !!cfg.unslothApiKey,
       detectedModels: autodetect.detected,
       hostedModels: registrySync.currentModels(),
     });
@@ -47,7 +52,10 @@ function createApp({ config, saveConfig, serverClient, modelMap, registrySync, a
 
   app.post('/api/config/server', asyncHandler(async (req, res) => {
     const { serverIp, serverPort, apiKey, username } = req.body || {};
-    if (!serverIp || !apiKey) {
+    const existing = config();
+    // Keep the stored token when the UI only changes the server address.
+    const nextApiKey = apiKey && String(apiKey).trim() ? String(apiKey).trim() : existing.apiKey;
+    if (!serverIp || !nextApiKey) {
       return res.status(400).json({ error: { message: 'serverIp and apiKey are required' } });
     }
     const port = serverPort === undefined || serverPort === null || serverPort === ''
@@ -57,8 +65,21 @@ function createApp({ config, saveConfig, serverClient, modelMap, registrySync, a
       return res.status(400).json({ error: { message: 'serverPort must be a number' } });
     }
 
-    const existing = config();
-    const nextUsername = username || 'node';
+    const requestedUsername = username && String(username).trim() ? String(username).trim() : null;
+
+    // Validate before persisting: a bad address/token used to leave the client
+    // stuck in a half-configured state after reload.
+    let login;
+    try {
+      login = await serverClient.login(requestedUsername || existing.username || null, nextApiKey, {
+        serverIp: String(serverIp).trim(),
+        serverPort: port,
+      });
+    } catch (err) {
+      return res.status(400).json({ error: { message: `Could not sign in to server: ${err.message}` } });
+    }
+
+    const nextUsername = (login && login.username) || requestedUsername || existing.username || 'node';
     // Keep the node identity only when the same user reconfigures. Switching
     // accounts must mint a fresh nodeId: the old registration (and its token)
     // belongs to the previous user and would otherwise reject the new one.
@@ -68,21 +89,10 @@ function createApp({ config, saveConfig, serverClient, modelMap, registrySync, a
       ...existing,
       serverIp: String(serverIp).trim(),
       serverPort: port,
-      apiKey,
+      apiKey: nextApiKey,
       nodeId: nextNodeId,
       username: nextUsername,
     };
-
-    // Validate before persisting: a bad address/token used to leave the client
-    // stuck in a half-configured state after reload.
-    try {
-      await serverClient.login(next.username, apiKey, {
-        serverIp: next.serverIp,
-        serverPort: next.serverPort,
-      });
-    } catch (err) {
-      return res.status(400).json({ error: { message: `Could not sign in to server: ${err.message}` } });
-    }
 
     // Drop the stale registration for the previous identity (best effort).
     if (existing.nodeId && !keepNodeId) {
@@ -103,8 +113,18 @@ function createApp({ config, saveConfig, serverClient, modelMap, registrySync, a
       console.error('[config/server] initial register failed:', err.message);
     }
 
-    return res.json({ ok: true, status: serverClient.status });
+    return res.json({ ok: true, status: serverClient.status, username: nextUsername });
   }));
+
+  app.post('/api/config/local', (req, res) => {
+    const { ollamaUrl, unslothUrl, unslothApiKey } = req.body || {};
+    const next = { ...config() };
+    if (typeof ollamaUrl === 'string' && ollamaUrl.trim()) next.ollamaUrl = ollamaUrl.trim();
+    if (typeof unslothUrl === 'string') next.unslothUrl = unslothUrl.trim() || null;
+    if (typeof unslothApiKey === 'string' && unslothApiKey.trim()) next.unslothApiKey = unslothApiKey.trim();
+    saveConfig(next);
+    return res.json({ ok: true, unslothUrl: next.unslothUrl, hasUnslothApiKey: !!next.unslothApiKey });
+  });
 
   app.post('/api/logout', asyncHandler(async (req, res) => {
     registrySync.stop();
@@ -131,18 +151,23 @@ function createApp({ config, saveConfig, serverClient, modelMap, registrySync, a
     const cfg = config();
     const [ollama, unsloth] = await Promise.all([
       autodetect.ollama(cfg.ollamaUrl).catch(() => ({ models: [] })),
-      autodetect.unsloth(cfg.hostIp).catch(() => ({ models: [], manual: true })),
+      autodetect.unsloth(cfg).catch(() => ({ models: [], manual: true, needsKey: false })),
     ]);
     const detected = [...ollama.models, ...unsloth.models];
     autodetect.detected = detected;
-    return res.json({ detected, unslothManual: unsloth.manual });
+    return res.json({
+      detected,
+      unslothManual: unsloth.manual,
+      unslothNeedsKey: !!unsloth.needsKey,
+      unslothUrl: unsloth.url || cfg.unslothUrl || null,
+    });
   }));
 
   app.post('/api/unsloth/test-url', asyncHandler(async (req, res) => {
-    const { url } = req.body || {};
+    const { url, apiKey } = req.body || {};
     if (!url) return res.status(400).json({ error: { message: 'url is required' } });
     try {
-      const result = await autodetect.testUnslothUrl(url);
+      const result = await autodetect.testUnslothUrl(url, apiKey || config().unslothApiKey);
       const existing = Array.isArray(autodetect.detected) ? autodetect.detected : [];
       const merged = new Map(existing.map((m) => [m.model, m]));
       for (const m of result.models) merged.set(m.model, m);
@@ -154,6 +179,13 @@ function createApp({ config, saveConfig, serverClient, modelMap, registrySync, a
   }));
 
   app.post('/api/host/toggle', asyncHandler(async (req, res) => {
+    const cfg = config();
+    // Contributing models to the pool requires being signed in to the router.
+    if (!cfg.serverIp || !cfg.apiKey) {
+      return res.status(401).json({
+        error: { message: 'connect to a router server (with an API token) before sharing models' },
+      });
+    }
     const { model, backend, backendUrl, on } = req.body || {};
     if (!model || backend == null) {
       return res.status(400).json({ error: { message: 'model and backend are required' } });
@@ -161,8 +193,8 @@ function createApp({ config, saveConfig, serverClient, modelMap, registrySync, a
     if (on && !backendUrl) {
       return res.status(400).json({ error: { message: 'backendUrl is required when hosting a model' } });
     }
-    await registrySync.toggleModel(model, backend, backendUrl, !!on);
-    return res.json({ hostedModels: registrySync.currentModels() });
+    const result = await registrySync.toggleModel(model, backend, backendUrl, !!on);
+    return res.json({ hostedModels: registrySync.currentModels(), warning: result && result.warning });
   }));
 
   app.get('/api/host/models', (req, res) => {

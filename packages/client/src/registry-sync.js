@@ -40,6 +40,7 @@ class RegistrySync {
   }
 
   async toggleModel(model, backend, backendUrl, on) {
+    const previous = this.modelMap.get(model);
     if (on) {
       this.modelMap.set(model, { backend, backendUrl });
     } else {
@@ -49,8 +50,18 @@ class RegistrySync {
     this.saveConfig({ ...this.getConfig(), hostedModels: this.currentModels() });
     try {
       await this.register();
+      return { ok: true };
     } catch (err) {
+      // A rejected login must not leave the model looking shared. Roll the
+      // selection back; transient network failures keep it for the next sync.
+      if (err.status === 401 || err.status === 403 || err.status === 409) {
+        if (previous) this.modelMap.set(model, previous);
+        else this.modelMap.delete(model);
+        this.saveConfig({ ...this.getConfig(), hostedModels: this.currentModels() });
+        throw err;
+      }
       console.error('[registry-sync] register failed:', err.message);
+      return { ok: false, warning: err.message };
     }
   }
 

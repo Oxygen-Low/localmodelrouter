@@ -1,31 +1,63 @@
 'use strict';
 
-// Client UI: first-run connect, model hosting toggles, and a built-in chat.
+// Client UI: router connection, local model discovery, and hosting toggles.
 
 const els = {
-  connectView: document.getElementById('connect-view'),
-  mainView: document.getElementById('main-view'),
+  status: document.getElementById('conn-status'),
   connectForm: document.getElementById('connect-form'),
   serverIp: document.getElementById('server-ip'),
   serverPort: document.getElementById('server-port'),
-  username: document.getElementById('username'),
   apiKey: document.getElementById('api-key'),
-  status: document.getElementById('conn-status'),
-  hostIp: document.getElementById('host-ip'),
-  hostPort: document.getElementById('host-port'),
-  serverUrl: document.getElementById('server-url'),
+  connectBtn: document.getElementById('connect-btn'),
+  connectHint: document.getElementById('connect-hint'),
+  nodeAddress: document.getElementById('node-address'),
+  logoutBtn: document.getElementById('logout-btn'),
+  share: document.getElementById('share'),
   shareUrl: document.getElementById('share-url'),
   shareToken: document.getElementById('share-token'),
   copyUrl: document.getElementById('copy-url'),
-  copyToken: document.getElementById('copy-token'),
-  logoutBtn: document.getElementById('logout-btn'),
   modelsList: document.getElementById('models-list'),
   detectedNote: document.getElementById('detected-note'),
-  chatOutput: document.getElementById('chat-output'),
-  chatModel: document.getElementById('chat-model'),
-  chatInput: document.getElementById('chat-input'),
-  chatForm: document.getElementById('chat-form'),
+  unslothUrl: document.getElementById('unsloth-url'),
+  unslothKey: document.getElementById('unsloth-key'),
+  unslothSave: document.getElementById('unsloth-save'),
 };
+
+let currentStatus = null;
+
+// The node process persists the token in ~/.localmodelrouter/client.json. If
+// that file is reset, keep a browser-side copy so the login can be restored
+// without asking the user to find the token again.
+const LS_SERVER = 'lmr.server';
+const LS_TOKEN = 'lmr.apiKey';
+
+function rememberLogin({ serverIp, serverPort, apiKey }) {
+  try {
+    localStorage.setItem(LS_SERVER, JSON.stringify({ serverIp, serverPort: serverPort || null }));
+    if (apiKey) localStorage.setItem(LS_TOKEN, apiKey);
+  } catch {
+    /* storage may be unavailable */
+  }
+}
+
+function savedLogin() {
+  try {
+    return {
+      server: JSON.parse(localStorage.getItem(LS_SERVER) || 'null'),
+      apiKey: localStorage.getItem(LS_TOKEN) || '',
+    };
+  } catch {
+    return { server: null, apiKey: '' };
+  }
+}
+
+function forgetLogin() {
+  try {
+    localStorage.removeItem(LS_TOKEN);
+  } catch {
+    /* ignore */
+  }
+}
 
 async function api(path, options = {}) {
   const res = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...options });
@@ -40,73 +72,108 @@ async function api(path, options = {}) {
   return body;
 }
 
-async function init() {
-  let status;
-  try {
-    status = await api('/api/config/status');
-  } catch {
-    els.connectView.classList.remove('hidden');
-    return;
-  }
-  if (status.serverIp) {
-    showMain(status);
-  } else {
-    els.connectView.classList.remove('hidden');
-  }
+function serverUrl(status) {
+  if (!status.serverIp) return '';
+  return status.serverPort ? `http://${status.serverIp}:${status.serverPort}` : `http://${status.serverIp}`;
 }
 
-function showMain(status) {
-  els.connectView.classList.add('hidden');
-  els.mainView.classList.remove('hidden');
-  els.hostIp.textContent = status.hostIp;
-  els.hostPort.textContent = status.hostPort || 8090;
-  const serverUrl = status.serverPort ? `http://${status.serverIp}:${status.serverPort}` : `http://${status.serverIp}`;
-  els.serverUrl.textContent = serverUrl;
-  els.shareUrl.textContent = serverUrl;
-  els.shareToken.textContent = `${serverUrl}/v1/messages` + (status.apiKey ? `  (token: ${status.apiKey}…)` : '');
-  populateHosted(status.hostedModels);
-  populateChatModels(status);
-  refreshDetected();
-}
-
-function updateStatus(status) {
+function updateStatusBadge(status) {
   els.status.textContent = status.status === 'online'
     ? `online → ${status.serverIp}${status.serverPort ? ':' + status.serverPort : ''}`
     : `disconnected${status.lastError ? ` (${status.lastError})` : ''}`;
   els.status.className = 'status ' + status.status;
 }
 
-// ---- Connect form --------------------------------------------------------
+function fillForm(status) {
+  els.serverIp.value = status.serverIp || '';
+  els.serverPort.value = status.serverPort || '';
+  els.apiKey.value = '';
+  els.apiKey.placeholder = status.hasApiKey ? 'token saved — leave blank to keep' : 'lmr_…';
+  if (!status.hasApiKey) {
+    // Restore a token remembered by this browser if the node config lost it.
+    const saved = savedLogin();
+    if (saved.apiKey) els.apiKey.value = saved.apiKey;
+    if (!status.serverIp && saved.server) {
+      els.serverIp.value = saved.server.serverIp || '';
+      els.serverPort.value = saved.server.serverPort || '';
+    }
+  }
+  els.logoutBtn.classList.toggle('hidden', !status.serverIp);
+  els.connectBtn.textContent = status.serverIp ? 'Update connection' : 'Connect';
+  els.nodeAddress.textContent = `${status.hostIp || '127.0.0.1'}:${status.hostPort || 8090}`;
+
+  els.unslothUrl.value = status.unslothUrl || '';
+  els.unslothKey.value = '';
+  els.unslothKey.placeholder = status.hasUnslothApiKey ? 'key saved — leave blank to keep' : 'sk-unsloth-…';
+
+  const url = serverUrl(status);
+  els.share.classList.toggle('hidden', !url);
+  if (url) {
+    els.shareUrl.textContent = url;
+    els.shareToken.textContent = status.apiKey
+      ? `Tools: use ${url}/v1 with your API token as the bearer token (${status.apiKey}).`
+      : '';
+  }
+
+  if (status.lastError && status.status !== 'online') {
+    els.connectHint.textContent = `Last error: ${status.lastError}`;
+  } else if (status.username) {
+    els.connectHint.textContent = `Signed in as ${status.username}.`;
+  } else {
+    els.connectHint.textContent = '';
+  }
+}
+
+async function init() {
+  try {
+    const status = await api('/api/config/status');
+    currentStatus = status;
+    updateStatusBadge(status);
+    fillForm(status);
+  } catch (err) {
+    els.connectHint.textContent = `Could not load status: ${err.message}`;
+  }
+  refreshDetected();
+}
+
+// ---- Router connection ---------------------------------------------------
+
+// Accept "192.168.1.10", "192.168.1.10:8080" or a full URL in the IP field.
+function parseAddress(value, portValue) {
+  let raw = String(value || '').trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+  let port = String(portValue || '').trim();
+  const match = raw.match(/^(.+):(\d+)$/);
+  if (match) {
+    raw = match[1];
+    port = match[2];
+  }
+  return { serverIp: raw, serverPort: port || null };
+}
 
 els.connectForm.addEventListener('submit', async (e) => {
   e.preventDefault();
+  const { serverIp, serverPort } = parseAddress(els.serverIp.value, els.serverPort.value);
+  const body = { serverIp, serverPort };
+  const token = els.apiKey.value.trim();
+  if (token) body.apiKey = token;
   try {
-    await api('/api/config/server', {
-      method: 'POST',
-      body: JSON.stringify({
-        serverIp: els.serverIp.value.trim(),
-        serverPort: els.serverPort.value.trim() || null,
-        username: els.username.value.trim(),
-        apiKey: els.apiKey.value.trim(),
-      }),
-    });
+    await api('/api/config/server', { method: 'POST', body: JSON.stringify(body) });
+    rememberLogin({ ...body, apiKey: token });
     location.reload();
   } catch (err) {
     alert(err.message);
   }
 });
 
-// ---- Logout --------------------------------------------------------------
-
 els.logoutBtn.addEventListener('click', async () => {
   await api('/api/logout', { method: 'POST' });
+  forgetLogin();
   location.reload();
 });
 
 // ---- Copy ----------------------------------------------------------------
 
 els.copyUrl.addEventListener('click', () => copyText(els.copyUrl, els.shareUrl.textContent));
-els.copyToken.addEventListener('click', () => copyText(els.copyToken, els.shareToken.textContent));
 
 async function copyText(button, text) {
   // navigator.clipboard only exists in secure contexts (HTTPS or localhost);
@@ -142,16 +209,44 @@ async function copyText(button, text) {
   }
 }
 
+// ---- Unsloth settings ----------------------------------------------------
+
+els.unslothSave.addEventListener('click', async () => {
+  const body = { unslothUrl: els.unslothUrl.value.trim() };
+  const key = els.unslothKey.value.trim();
+  if (key) body.unslothApiKey = key;
+  try {
+    await api('/api/config/local', { method: 'POST', body: JSON.stringify(body) });
+    els.unslothKey.value = '';
+    const status = await api('/api/config/status');
+    els.unslothKey.placeholder = status.hasUnslothApiKey ? 'key saved — leave blank to keep' : 'sk-unsloth-…';
+    await refreshDetected();
+  } catch (err) {
+    alert(err.message);
+  }
+});
+
 // ---- Detected models -----------------------------------------------------
 
 async function refreshDetected() {
   try {
-    const { detected, unslothManual } = await api('/api/models/detected', { method: 'POST' });
+    const { detected, unslothManual, unslothNeedsKey, unslothUrl } =
+      await api('/api/models/detected', { method: 'POST' });
     const hosted = new Set();
     // Re-fetch hosted to keep toggles accurate.
     const hostedRes = await api('/api/host/models');
     for (const m of hostedRes.hostedModels || []) hosted.add(m.model);
-    els.detectedNote.textContent = unslothManual ? '— unsloth not auto-detected, add a URL below' : '';
+
+    const notes = [];
+    if (currentStatus && !currentStatus.loggedIn) {
+      notes.push('Connect to the router server before sharing models.');
+    }
+    if (unslothNeedsKey) {
+      notes.push(`Unsloth is running at ${unslothUrl} but its API key is required. Add the key above (Unsloth Desktop → Settings → API).`);
+    } else if (unslothManual) {
+      notes.push('Unsloth not detected. If it is running, enter its URL and API key above.');
+    }
+    els.detectedNote.textContent = notes.join(' ');
     renderModels(detected, hosted);
   } catch (err) {
     els.detectedNote.textContent = `error: ${err.message}`;
@@ -164,17 +259,22 @@ function renderModels(detected, hosted) {
     els.modelsList.innerHTML = '<p class="muted">No local models detected. Is Ollama or Unsloth running?</p>';
     return;
   }
+  const canHost = !!(currentStatus && currentStatus.loggedIn);
   for (const m of detected) {
     const row = document.createElement('div');
     row.className = 'model-row';
     const isHosted = hosted.has(m.model);
+    // Unsloth lists downloaded models too; only a loaded one can serve.
+    const loaded = m.loaded !== false;
+    const enabled = loaded && canHost;
+    const meta = `${m.backend} · ${m.backendUrl}${loaded ? '' : ' · not loaded in Unsloth'}`;
     row.innerHTML = `
       <div>
         <div class="name">${escapeHtml(m.model)}</div>
-        <div class="meta">${escapeHtml(m.backend)} · ${escapeHtml(m.backendUrl)}</div>
+        <div class="meta">${escapeHtml(meta)}</div>
       </div>
-      <label class="switch">
-        <input type="checkbox" ${isHosted ? 'checked' : ''} data-model="${escapeAttr(m.model)}" data-backend="${escapeAttr(m.backend)}" data-url="${escapeAttr(m.backendUrl)}" />
+      <label class="switch${enabled ? '' : ' disabled'}">
+        <input type="checkbox" ${isHosted ? 'checked' : ''} ${enabled ? '' : 'disabled'} data-model="${escapeAttr(m.model)}" data-backend="${escapeAttr(m.backend)}" data-url="${escapeAttr(m.backendUrl)}" />
         <span class="slider"></span>
       </label>`;
     els.modelsList.appendChild(row);
@@ -183,10 +283,11 @@ function renderModels(detected, hosted) {
     cb.addEventListener('change', async (e) => {
       const { model, backend, url } = e.target.dataset;
       try {
-        await api('/api/host/toggle', {
+        const result = await api('/api/host/toggle', {
           method: 'POST',
           body: JSON.stringify({ model, backend, backendUrl: url, on: e.target.checked }),
         });
+        if (result && result.warning) alert(`Saved, but the router did not accept it yet: ${result.warning}`);
         refreshDetected();
       } catch (err) {
         alert(err.message);
@@ -196,107 +297,6 @@ function renderModels(detected, hosted) {
   });
 }
 
-// ---- Chat ----------------------------------------------------------------
-
-async function populateChatModels(status) {
-  // Prefer the router's pooled model list; fall back to locally detected ones.
-  let models = [];
-  try {
-    const res = await fetch('/v1/models');
-    if (res.ok) {
-      const body = await res.json();
-      models = (body.data || []).map((m) => m && m.id).filter(Boolean);
-    }
-  } catch {
-    /* fall back below */
-  }
-  if (models.length === 0) {
-    models = (status.detectedModels || []).map((m) => m && m.model).filter(Boolean);
-  }
-  models = [...new Set(models)];
-
-  const previous = els.chatModel.value;
-  els.chatModel.innerHTML = '';
-  if (models.length === 0) {
-    const opt = document.createElement('option');
-    opt.textContent = 'no models';
-    els.chatModel.appendChild(opt);
-    return;
-  }
-  for (const model of models) {
-    const opt = document.createElement('option');
-    opt.value = model;
-    opt.textContent = model;
-    els.chatModel.appendChild(opt);
-  }
-  if (previous && models.includes(previous)) els.chatModel.value = previous;
-}
-
-els.chatForm.addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const model = els.chatModel.value;
-  const content = els.chatInput.value.trim();
-  if (!model || !content) return;
-  els.chatInput.value = '';
-  appendChat('you', content);
-  appendChat('assistant', '');
-  try {
-    await streamChat(model, content);
-  } catch (err) {
-    appendChat('assistant', `[error] ${err.message}`);
-  }
-});
-
-async function streamChat(model, content) {
-  const res = await fetch('/v1/messages', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model, stream: true, messages: [{ role: 'user', content }] }),
-  });
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    const msg = typeof body.error === 'string' ? body.error : body.error && body.error.message;
-    throw new Error(msg || `HTTP ${res.status}`);
-  }
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buf = '';
-  let out = '';
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buf += decoder.decode(value, { stream: true });
-    const parts = buf.split('\n');
-    buf = parts.pop();
-    for (const line of parts) {
-      if (!line.startsWith('data:')) continue;
-      const data = line.slice(5).trim();
-      if (data === '[DONE]' || data === '') continue;
-      let evt;
-      try { evt = JSON.parse(data); } catch { continue; }
-      if (evt.type === 'content_block_delta' && evt.delta && evt.delta.type === 'text_delta') {
-        out += evt.delta.text || '';
-        setLastAssistant(out);
-      }
-    }
-  }
-}
-
-function appendChat(role, text) {
-  const line = document.createElement('div');
-  line.className = role;
-  line.innerHTML = `<strong>${escapeHtml(role)}:</strong> ${escapeHtml(text)}`;
-  els.chatOutput.appendChild(line);
-  els.chatOutput.scrollTop = els.chatOutput.scrollHeight;
-}
-
-function setLastAssistant(text) {
-  const children = els.chatOutput.children;
-  const last = children[children.length - 1];
-  if (last) last.innerHTML = `<strong>assistant:</strong> ${escapeHtml(text)}`;
-  els.chatOutput.scrollTop = els.chatOutput.scrollHeight;
-}
-
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
@@ -304,20 +304,12 @@ function escapeAttr(s) {
   return escapeHtml(s);
 }
 
-// Populate hosted list in the share panel.
-function populateHosted(hostedModels) {
-  // (hosted models are shown in the Local models panel after refresh)
-}
-
-// Poll connection status.
+// Poll connection status (badge only, so it never overwrites form input).
 setInterval(async () => {
   try {
     const status = await api('/api/config/status');
-    updateStatus(status);
-    const onlyPlaceholder =
-      els.chatModel.options.length === 1 &&
-      els.chatModel.options[0].textContent === 'no models';
-    if (els.chatModel.options.length === 0 || onlyPlaceholder) populateChatModels(status);
+    currentStatus = status;
+    updateStatusBadge(status);
   } catch {
     /* ignore transient errors */
   }

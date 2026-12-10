@@ -13,59 +13,48 @@
   </header>
 
   <main>
-    <!-- First-run connect -->
-    <section id="connect-view" class="card">
-      <h2>Connect to your router server</h2>
-      <p class="muted">Enter the address of the router this machine should talk to.</p>
+    <!-- Router connection: always editable, so a wrong/changed server IP can
+         be fixed without hunting for a first-run screen. -->
+    <section class="panel">
+      <h2>Router server</h2>
       <form id="connect-form">
-        <label>Server IP <input type="text" id="server-ip" placeholder="192.168.1.10" required /></label>
-        <label>Server port (optional) <input type="number" id="server-port" placeholder="8080" /></label>
-        <label>Username <input type="text" id="username" placeholder="alice" required /></label>
-        <label>API token <input type="password" id="api-key" placeholder="lmr_…" required /></label>
-        <button type="submit">Connect</button>
+        <div class="field-row">
+          <label>Server IP <input type="text" id="server-ip" placeholder="192.168.1.10" required /></label>
+          <label>Port <input type="number" id="server-port" placeholder="8080" /></label>
+        </div>
+        <label>API token <input type="password" id="api-key" placeholder="lmr_…" /></label>
+        <div class="actions">
+          <button type="submit" id="connect-btn">Connect</button>
+          <button type="button" id="logout-btn" class="secondary hidden">Disconnect</button>
+        </div>
       </form>
+      <p class="muted small" id="connect-hint"></p>
+      <div class="info-line muted small">This node: <code id="node-address">…</code></div>
+      <div class="share hidden" id="share">
+        <label>Router endpoint</label>
+        <div class="copy-row">
+          <code id="share-url"></code>
+          <button id="copy-url" type="button">Copy</button>
+        </div>
+        <p class="muted small" id="share-token"></p>
+      </div>
     </section>
 
-    <!-- Main panel -->
-    <section id="main-view" class="hidden">
-      <div class="panel">
-        <h2>This node</h2>
-        <div class="info-grid">
-          <div><span class="lbl">Host IP</span><span id="host-ip" class="val"></span></div>
-          <div><span class="lbl">Host port</span><span id="host-port" class="val"></span></div>
-          <div><span class="lbl">Server</span><span id="server-url" class="val"></span></div>
+    <!-- Which local models this node forwards to the router. -->
+    <section class="panel" id="models-panel">
+      <h2>Local models</h2>
+      <p class="muted small">Turn on the models the router may forward to this node.</p>
+
+      <div class="unsloth-box">
+        <div class="field-row">
+          <label>Unsloth URL <input type="text" id="unsloth-url" placeholder="auto-detect (127.0.0.1:8888)" /></label>
+          <label>Unsloth API key <input type="password" id="unsloth-key" placeholder="sk-unsloth-…" /></label>
         </div>
-        <div class="share">
-          <label>Share this with others to host your models</label>
-          <div class="copy-row">
-            <code id="share-url"></code>
-            <button id="copy-url" type="button">Copy</button>
-          </div>
-          <div class="copy-row">
-            <code id="share-token"></code>
-            <button id="copy-token" type="button">Copy token</button>
-          </div>
-          <p class="muted small">Paste the URL + token on another machine's client, or point a tool at
-            <code>http://localhost:8090</code> to consume pooled models.</p>
-        </div>
-        <button id="logout-btn" class="secondary" type="button">Disconnect</button>
+        <button type="button" id="unsloth-save" class="secondary">Save &amp; detect</button>
       </div>
 
-      <div class="panel">
-        <h2>Local models <span class="muted small" id="detected-note"></span></h2>
-        <p class="muted small">Toggle which of your local models are accessible by others via the server.</p>
-        <div id="models-list"></div>
-      </div>
-
-      <div class="panel chat">
-        <h2>Chat (test pooled models)</h2>
-        <div id="chat-output"></div>
-        <form id="chat-form">
-          <select id="chat-model"></select>
-          <input type="text" id="chat-input" placeholder="Message…" autocomplete="off" required />
-          <button type="submit">Send</button>
-        </form>
-      </div>
+      <div id="models-list"></div>
+      <p class="muted small" id="detected-note"></p>
     </section>
   </main>
 

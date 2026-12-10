@@ -30,7 +30,7 @@ function createHostBackend(modelMap, getConfig) {
       // These are async: they must be awaited, otherwise a mid-stream failure
       // escapes this try/catch as an unhandled rejection and crashes Node.
       if (target.backend === 'ollama') return await forwardOllama(target, body, res);
-      if (target.backend === 'unsloth') return await forwardUnsloth(target, body, res);
+      if (target.backend === 'unsloth') return await forwardUnsloth(target, body, res, getConfig);
       return res.status(501).json({ error: { message: `unsupported backend ${target.backend}` } });
     } catch (err) {
       if (!res.headersSent) {
@@ -181,15 +181,20 @@ async function forwardOllama(target, body, res) {
   }
 }
 
-async function forwardUnsloth(target, body, res) {
+async function forwardUnsloth(target, body, res, getConfig) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), HOST_TIMEOUT_MS);
   try {
+    // Unsloth Desktop requires a bearer token for its API; the key is stored
+    // in this client's config (never sent to the router).
+    const cfg = typeof getConfig === 'function' ? getConfig() : {};
+    const headers = { 'Content-Type': 'application/json' };
+    if (cfg.unslothApiKey) headers.Authorization = `Bearer ${cfg.unslothApiKey}`;
     let r;
     try {
       r = await fetch(`${target.backendUrl.replace(/\/$/, '')}/v1/chat/completions`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ ...body, stream: true }),
         signal: controller.signal,
       });

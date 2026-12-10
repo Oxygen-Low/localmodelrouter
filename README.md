@@ -66,16 +66,28 @@ to the requested format (Anthropic ↔ OpenAI), and logged.
 
 ### Client first run
 
-1. Open <http://localhost:8090> and enter the router's IP (and optional port).
-2. Enter your API token. The client validates it against the router and starts
-   registering itself.
-3. If the IP changes or the server becomes unreachable, you're asked to re-enter it.
+1. Open <http://localhost:8090>, enter the router's IP (and optional port) and
+   your API token, then press **Connect**. The server address stays editable
+   afterwards, so a changed/wrong IP can be fixed without resetting the client.
+2. The client validates the token against the router and starts registering
+   itself. You must be connected before models can be shared with the pool.
+3. If the IP changes or the server becomes unreachable, edit the address in the
+   client and reconnect.
 4. When signed in you see:
-   - the models detected locally (Ollama auto-detected; Unsloth probed by port with a
-     manual-URL fallback),
+   - the models detected locally (Ollama auto-detected; Unsloth Desktop/Studio
+     probed on its default port `8888` plus fallbacks, with URL/API-key fields
+     for manual setup),
    - a per-model toggle for "accessible by others via server",
-   - the server URL + your API key (for others to use),
-   - a link to the server dashboard.
+   - the router URL (for tools and other clients).
+
+### Unsloth
+
+Unsloth Desktop serves an OpenAI-compatible API on `127.0.0.1:8888` by default
+(`UNSLOTH_DESKTOP_PORT` overrides it, and a busy port moves to the next free
+one). Its API requires a `sk-unsloth-…` key: create one in Unsloth under
+**Settings → API**, then paste it into the client's Unsloth API-key field. The
+key is stored in the client config and sent only to Unsloth, never to the
+router.
 
 ## Auth & tokens
 
@@ -139,10 +151,11 @@ touched.
 | Method & path | Purpose |
 |---|---|
 | `GET /api/config/status` | Connection + current config |
-| `POST /api/config/server` | Set router IP/port + token, connect |
+| `POST /api/config/server` | Set router IP/port + token, connect (token is kept if omitted) |
+| `POST /api/config/local` | Save Ollama/Unsloth URLs and the Unsloth API key |
 | `POST /api/models/detected` | Autodetect Ollama / Unsloth models |
-| `POST /api/unsloth/test-url` | Verify a manually-entered Unsloth URL |
-| `POST /api/host/toggle` | Mark a model accessible by others (on/off) |
+| `POST /api/unsloth/test-url` | Verify a manually-entered Unsloth URL (and key) |
+| `POST /api/host/toggle` | Mark a model accessible by others (requires login) |
 | `GET /api/host/models` | Models this node is hosting |
 | `POST /v1/messages` / `POST /v1/chat/completions` / `GET /v1/models` | Consumer proxy → router |
 | `POST /lmr/host` | Host backend (the router calls this to generate on this machine) |

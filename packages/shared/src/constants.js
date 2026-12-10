@@ -24,9 +24,19 @@ const TOKEN_PREFIX = 'lmr_';
 const REACHABILITY_TIMEOUT_MS = 3000;
 const REACHABILITY_INTERVAL_MS = 30000;
 
-// Unsloth autodetect candidate ports.
-const UNSLOTH_CANDIDATE_PORTS = [8000, 8001, 5000, 1234, 3000, 8080];
-const UNSLOTH_PROBE_TIMEOUT_MS = 500;
+// Unsloth autodetect candidate ports. Unsloth Desktop/Studio listens on
+// 8888 by default (UNSLOTH_DESKTOP_PORT can override it) and, when the port
+// is busy, tries the next 20 ports in order.
+const UNSLOTH_DEFAULT_PORT = 8888;
+const UNSLOTH_CANDIDATE_PORTS = [
+  ...Array.from({ length: 21 }, (_, i) => UNSLOTH_DEFAULT_PORT + i),
+  8000,
+  8001,
+  5000,
+  1234,
+  3000,
+];
+const UNSLOTH_PROBE_TIMEOUT_MS = 800;
 
 module.exports = {
   DEFAULT_SERVER_PORT,
@@ -41,6 +51,7 @@ module.exports = {
   TOKEN_PREFIX,
   REACHABILITY_TIMEOUT_MS,
   REACHABILITY_INTERVAL_MS,
+  UNSLOTH_DEFAULT_PORT,
   UNSLOTH_CANDIDATE_PORTS,
   UNSLOTH_PROBE_TIMEOUT_MS,
 };

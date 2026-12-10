@@ -21,6 +21,7 @@ function defaultConfig() {
     hostIp: null, // auto-detected if null
     ollamaUrl: DEFAULT_OLLAMA_URL,
     unslothUrl: null,
+    unslothApiKey: null,
     apiKey: null, // server token, from sign-in
     hostedModels: [], // [{ model, backend, backendUrl }] persisted across restarts
   };

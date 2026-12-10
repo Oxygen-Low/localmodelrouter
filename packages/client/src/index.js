@@ -26,7 +26,7 @@ function main() {
   const autodetect = {
     detected: [],
     ollama: detectOllama,
-    unsloth: (host) => probeUnsloth(host),
+    unsloth: (cfg) => probeUnsloth({ url: cfg.unslothUrl, apiKey: cfg.unslothApiKey }),
     testUnslothUrl,
   };
 
