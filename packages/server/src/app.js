@@ -188,6 +188,13 @@ function createApp({ store, registry, usageLogger, proxy, middleware, sessionSec
     return res.json({ hosts });
   });
 
+  // ---- Users -------------------------------------------------------------
+
+  // Accounts with lifetime request/token totals (dashboard Users tab).
+  app.get('/api/users', middleware.requireSession, (req, res) => {
+    return res.json({ users: store.listUsers() });
+  });
+
   // ---- Usage -------------------------------------------------------------
 
   app.get('/api/usage', middleware.requireSession, (req, res) => {

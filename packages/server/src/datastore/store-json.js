@@ -29,10 +29,14 @@ class JSONStore {
     this.hosts = {}; // nodeId -> host
     this.usage = []; // in-memory ring of usage entries
     this.usageRingSize = USAGE_LOG_LIMIT;
+    // Lifetime per-account counters. Kept outside the size-capped usage ring so
+    // "total requests / tokens" survives trimming and restarts.
+    this.userTotals = {}; // username -> { requests, inputTokens, outputTokens }
 
     this.usersFile = path.join(dataDir, 'users.json');
     this.hostsFile = path.join(dataDir, 'hosts.json');
     this.usageFile = path.join(dataDir, 'usage.jsonl');
+    this.userTotalsFile = path.join(dataDir, 'user-totals.json');
 
     this._load();
   }
@@ -42,6 +46,7 @@ class JSONStore {
   _load() {
     this.users = this._readJSON(this.usersFile, {});
     this.hosts = this._readJSON(this.hostsFile, {});
+    this.userTotals = this._readJSON(this.userTotalsFile, {});
     this.usage = [];
     this.tokenIndex = new Map();
 
@@ -137,6 +142,10 @@ class JSONStore {
     };
     this.users[username] = user;
     this.tokenIndex.set(user.tokenHash, username);
+    if (!this.userTotals[username]) {
+      this.userTotals[username] = { requests: 0, inputTokens: 0, outputTokens: 0 };
+      this._writeJSON(this.userTotalsFile, this.userTotals);
+    }
     this._persist();
     return { username, token };
   }
@@ -271,6 +280,7 @@ class JSONStore {
       timestamp: new Date().toISOString(),
       ...entry,
     };
+    this._addUserTotals(record);
     let trimmed = false;
     this.usage.push(record);
     if (this.usage.length > this.usageRingSize) {
@@ -301,6 +311,40 @@ class JSONStore {
       this.usageFile,
       this.usage.map((r) => JSON.stringify(r)).join('\n') + '\n'
     );
+  }
+
+  // Fold one usage record into the account's lifetime counters. The usage ring
+  // is size-capped, so totals are accumulated here instead of derived from
+  // `this.usage` (which would silently drop older requests).
+  _addUserTotals(record) {
+    const username = record && record.username;
+    if (!username) return;
+    if (!this.userTotals[username]) {
+      this.userTotals[username] = { requests: 0, inputTokens: 0, outputTokens: 0 };
+    }
+    const totals = this.userTotals[username];
+    totals.requests += 1;
+    totals.inputTokens += Number(record.input_tokens) || 0;
+    // `size` holds completion tokens for chat, but produced bytes for media
+    // generations; those bytes must not be counted as generated tokens.
+    if (!record.modality) totals.outputTokens += Number(record.size) || 0;
+    this._writeJSON(this.userTotalsFile, this.userTotals);
+  }
+
+  // Every created account with its lifetime totals, for the dashboard Users tab.
+  listUsers() {
+    return Object.values(this.users)
+      .map((user) => {
+        const totals = this.userTotals[user.username] || {};
+        return {
+          username: user.username,
+          createdAt: user.createdAt || null,
+          requests: totals.requests || 0,
+          inputTokens: totals.inputTokens || 0,
+          outputTokens: totals.outputTokens || 0,
+        };
+      })
+      .sort((a, b) => a.username.localeCompare(b.username));
   }
 
   listUsage({ model, host, username, limit = USAGE_LOG_LIMIT } = {}) {

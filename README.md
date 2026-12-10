@@ -192,6 +192,7 @@ touched.
 | `POST /api/hosts/:id/heartbeat` | Liveness + model refresh |
 | `POST /api/hosts/:id/deregister` | Remove a node |
 | `GET /api/hosts` | All hosts, models, and status (dashboard) |
+| `GET /api/users` | Accounts with lifetime request and token totals (dashboard) |
 | `GET /api/usage` | Who used what |
 | `POST /api/chat` | Chat test tab proxy (session cookie, OpenAI Chat body) |
 | `GET /v1/models` | Pooled models with the hosting node |

@@ -215,6 +215,11 @@ button:disabled { opacity: .5; cursor: not-allowed; filter: none; }
   border-radius: 10px;
 }
 
+/* ---- Users tab -------------------------------------------------------- */
+
+/* Stat row above the account table; same grid as the overview stats. */
+#users-stats { margin-bottom: 4px; }
+
 /* ---- Chat / test tab -------------------------------------------------- */
 
 .chat-panel {

@@ -26,10 +26,14 @@ const els = {
   stats: document.getElementById('stats'),
   viewTabOverview: document.getElementById('view-tab-overview'),
   viewTabConfig: document.getElementById('view-tab-config'),
+  viewTabUsers: document.getElementById('view-tab-users'),
   viewTabChat: document.getElementById('view-tab-chat'),
   viewOverview: document.getElementById('view-overview'),
   viewConfig: document.getElementById('view-config'),
+  viewUsers: document.getElementById('view-users'),
   viewChat: document.getElementById('view-chat'),
+  usersStats: document.getElementById('users-stats'),
+  usersBody: document.querySelector('#users-table tbody'),
   chatModel: document.getElementById('chat-model'),
   chatSystem: document.getElementById('chat-system'),
   chatLog: document.getElementById('chat-log'),
@@ -277,20 +281,83 @@ function spinnerHtml() {
   return `<span class="spinner" aria-label="generating"></span>`;
 }
 
+// ---- Users view ----------------------------------------------------------
+
+// Compact token/count label: 999, 1.2k, 15k, 3.4m, 2b, 1t.
+function fmtShort(n) {
+  const value = Number(n) || 0;
+  if (Math.abs(value) < 1000) return String(Math.round(value));
+  const units = ['k', 'm', 'b', 't'];
+  let scaled = value;
+  let unit = -1;
+  while (Math.abs(scaled) >= 1000 && unit < units.length - 1) {
+    scaled /= 1000;
+    unit++;
+  }
+  let rounded = Math.abs(scaled) < 10 ? Math.round(scaled * 10) / 10 : Math.round(scaled);
+  // Rounding can push 999,999 to 1000k; step up a unit so it reads 1m.
+  if (Math.abs(rounded) >= 1000 && unit < units.length - 1) {
+    rounded = Math.round((rounded / 1000) * 10) / 10;
+    unit++;
+  }
+  return `${rounded}${units[unit]}`;
+}
+
+function fmtDate(iso) {
+  if (!iso) return 'n/a';
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? 'n/a' : d.toLocaleDateString();
+}
+
+function renderUsers(users) {
+  const totals = users.reduce(
+    (acc, u) => ({
+      requests: acc.requests + (u.requests || 0),
+      inputTokens: acc.inputTokens + (u.inputTokens || 0),
+      outputTokens: acc.outputTokens + (u.outputTokens || 0),
+    }),
+    { requests: 0, inputTokens: 0, outputTokens: 0 }
+  );
+
+  els.usersStats.innerHTML = `
+    <div class="stat"><div class="num">${users.length}</div><div class="lbl">Accounts</div></div>
+    <div class="stat"><div class="num">${fmtShort(totals.requests)}</div><div class="lbl">Total requests</div></div>
+    <div class="stat"><div class="num">${fmtShort(totals.inputTokens)}</div><div class="lbl">Input tokens</div></div>
+    <div class="stat"><div class="num">${fmtShort(totals.outputTokens)}</div><div class="lbl">Output tokens</div></div>`;
+
+  els.usersBody.innerHTML = '';
+  if (users.length === 0) {
+    els.usersBody.innerHTML = `<tr><td colspan="5" class="muted">No accounts yet.</td></tr>`;
+    return;
+  }
+  for (const u of users) {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td><span class="tag">${escapeHtml(u.username || 'n/a')}</span></td>
+      <td>${escapeHtml(fmtDate(u.createdAt))}</td>
+      <td>${fmtShort(u.requests)}</td>
+      <td>${fmtShort(u.inputTokens)}</td>
+      <td>${fmtShort(u.outputTokens)}</td>`;
+    els.usersBody.appendChild(tr);
+  }
+}
+
 // ---- Dashboard view tabs -------------------------------------------------
 
 function showViewTab(name) {
   els.viewTabOverview.classList.toggle('active', name === 'overview');
   els.viewTabConfig.classList.toggle('active', name === 'config');
+  els.viewTabUsers.classList.toggle('active', name === 'users');
   els.viewTabChat.classList.toggle('active', name === 'chat');
   els.viewOverview.classList.toggle('hidden', name !== 'overview');
   els.viewConfig.classList.toggle('hidden', name !== 'config');
+  els.viewUsers.classList.toggle('hidden', name !== 'users');
   els.viewChat.classList.toggle('hidden', name !== 'chat');
   if (name === 'chat') els.chatInput.focus();
 }
 
 els.viewTabOverview.addEventListener('click', () => showViewTab('overview'));
 els.viewTabConfig.addEventListener('click', () => showViewTab('config'));
+els.viewTabUsers.addEventListener('click', () => showViewTab('users'));
 els.viewTabChat.addEventListener('click', () => showViewTab('chat'));
 
 // ---- Chat / test ---------------------------------------------------------
@@ -694,14 +761,16 @@ function mediaNode(modality, src) {
 async function refresh() {
   if (!signedIn) return;
   try {
-    const [hostsRes, usageRes] = await Promise.all([
+    const [hostsRes, usageRes, usersRes] = await Promise.all([
       api('/api/hosts'),
       api('/api/usage?limit=10'),
+      api('/api/users'),
     ]);
     const hosts = hostsRes.hosts || [];
     renderModels(hosts);
     renderHosts(hosts);
     renderUsage(usageRes.logs || [], lastActive);
+    renderUsers(usersRes.users || []);
     renderChatModels(hosts);
 
     const online = hosts.filter((h) => h.status === 'online').length;

@@ -135,6 +135,32 @@ async function main() {
     }
   });
 
+  await test('account totals survive usage-ring trimming and store restarts', () => {
+    const dir = tmpDir('lmr-totals-');
+    try {
+      const store = createDataStore(dir);
+      store.createUser({ username: 'alice' });
+      store.createUser({ username: 'bob' });
+      for (let i = 0; i < 12; i++) {
+        store.logUsage({ username: 'alice', model: 'm', host: 'h', input_tokens: 1000, size: 500 });
+      }
+      store.logUsage({ username: 'alice', model: 'img', host: 'h', modality: 'image', input_tokens: 0, size: 4096 });
+
+      const users = store.listUsers();
+      const alice = users.find((u) => u.username === 'alice');
+      assert.strictEqual(alice.requests, 13);
+      assert.strictEqual(alice.inputTokens, 12000);
+      assert.strictEqual(alice.outputTokens, 6000, 'media bytes must not count as output tokens');
+      assert.strictEqual(users.find((u) => u.username === 'bob').requests, 0);
+
+      // Totals persist on their own file, beyond the capped usage ring.
+      const reopened = createDataStore(dir);
+      assert.deepStrictEqual(reopened.listUsers().find((u) => u.username === 'alice'), alice);
+    } finally {
+      rmrf(dir);
+    }
+  });
+
   console.log('Usage classification');
   await test('recognizes coding agents from their system prompts', () => {
     const cases = [

@@ -53,6 +53,7 @@
       <div class="tabs view-tabs">
         <button type="button" id="view-tab-overview" class="tab active">Overview</button>
         <button type="button" id="view-tab-config" class="tab">Server Config</button>
+        <button type="button" id="view-tab-users" class="tab">Users</button>
         <button type="button" id="view-tab-chat" class="tab">Chat / Test</button>
       </div>
 
@@ -95,6 +96,20 @@
 
       <div id="view-config" class="hidden">
         <div class="config-blank"></div>
+      </div>
+
+      <div id="view-users" class="hidden">
+        <div class="stats" id="users-stats"></div>
+
+        <h2>Accounts</h2>
+        <div class="table-wrap">
+          <table id="users-table">
+            <thead>
+              <tr><th>Account</th><th>Created</th><th>Requests</th><th>Input tokens</th><th>Output tokens</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
       </div>
 
       <div id="view-chat" class="hidden">
