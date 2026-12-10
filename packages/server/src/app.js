@@ -194,6 +194,12 @@ function createApp({ store, registry, usageLogger, proxy, middleware, sessionSec
     return res.json({ logs: usageLogger.list({ model, host, username }, parseInt(limit, 10) || 200) });
   });
 
+  // In-flight ("active") requests, so the dashboard can show what is currently
+  // being generated with a live spinner. In-memory on the UsageLogger.
+  app.get('/api/usage/active', middleware.requireSession, (req, res) => {
+    return res.json({ active: usageLogger.listActive() });
+  });
+
   // ---- Model proxy -------------------------------------------------------
 
   app.get('/v1/models', middleware.requireBearer, asyncHandler(proxy.handleModels));

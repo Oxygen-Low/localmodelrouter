@@ -101,6 +101,16 @@ function createHandler({ format, registry, usageLogger, proxyTimeoutMs }) {
     // attached to the single usage record for this request.
     const usageGuess = classifyUsage(body);
     let logged = false;
+    // Track this request as active so the dashboard can show it (with a live
+    // spinner) while the host generates. Removed in the finally block.
+    const activeId = usageLogger.begin({
+      username: req.user.username,
+      model,
+      host: hostLabel,
+      format,
+      usage: usageGuess,
+      stream: streaming,
+    });
     const logUsage = (status, usage, error) => {
       if (logged) return;
       logged = true;
@@ -222,6 +232,7 @@ function createHandler({ format, registry, usageLogger, proxyTimeoutMs }) {
     } finally {
       clearTimeout(timer);
       res.removeListener('close', onClose);
+      usageLogger.end(activeId);
     }
   };
 }
