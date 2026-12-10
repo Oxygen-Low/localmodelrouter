@@ -206,6 +206,15 @@ button:disabled { opacity: .5; cursor: not-allowed; filter: none; }
 
 .view-tabs { margin-bottom: 20px; }
 
+/* ---- Server config tab ------------------------------------------------ */
+
+/* Placeholder page: content is added later, so for now it is just black. */
+.config-blank {
+  background: #000;
+  min-height: 60vh;
+  border-radius: 10px;
+}
+
 /* ---- Chat / test tab -------------------------------------------------- */
 
 .chat-panel {

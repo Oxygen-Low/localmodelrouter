@@ -25,8 +25,10 @@ const els = {
   usageBody: document.querySelector('#usage-table tbody'),
   stats: document.getElementById('stats'),
   viewTabOverview: document.getElementById('view-tab-overview'),
+  viewTabConfig: document.getElementById('view-tab-config'),
   viewTabChat: document.getElementById('view-tab-chat'),
   viewOverview: document.getElementById('view-overview'),
+  viewConfig: document.getElementById('view-config'),
   viewChat: document.getElementById('view-chat'),
   chatModel: document.getElementById('chat-model'),
   chatSystem: document.getElementById('chat-system'),
@@ -278,15 +280,17 @@ function spinnerHtml() {
 // ---- Dashboard view tabs -------------------------------------------------
 
 function showViewTab(name) {
-  const chat = name === 'chat';
-  els.viewTabOverview.classList.toggle('active', !chat);
-  els.viewTabChat.classList.toggle('active', chat);
-  els.viewOverview.classList.toggle('hidden', chat);
-  els.viewChat.classList.toggle('hidden', !chat);
-  if (chat) els.chatInput.focus();
+  els.viewTabOverview.classList.toggle('active', name === 'overview');
+  els.viewTabConfig.classList.toggle('active', name === 'config');
+  els.viewTabChat.classList.toggle('active', name === 'chat');
+  els.viewOverview.classList.toggle('hidden', name !== 'overview');
+  els.viewConfig.classList.toggle('hidden', name !== 'config');
+  els.viewChat.classList.toggle('hidden', name !== 'chat');
+  if (name === 'chat') els.chatInput.focus();
 }
 
 els.viewTabOverview.addEventListener('click', () => showViewTab('overview'));
+els.viewTabConfig.addEventListener('click', () => showViewTab('config'));
 els.viewTabChat.addEventListener('click', () => showViewTab('chat'));
 
 // ---- Chat / test ---------------------------------------------------------
