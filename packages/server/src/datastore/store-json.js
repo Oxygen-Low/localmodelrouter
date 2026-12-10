@@ -286,7 +286,10 @@ class JSONStore {
     if (host) rows = rows.filter((r) => r.host === host);
     if (username) rows = rows.filter((r) => r.username === username);
     const n = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 200;
-    return rows.slice(-n);
+    // Newest first: the dashboard lists recent activity at the top, and the
+    // in-memory `usage` array is append-ordered, so the most recent records
+    // are at the end. Slice the newest `n`, then reverse them.
+    return rows.slice(-n).reverse();
   }
 }
 

@@ -127,7 +127,8 @@ async function main() {
       }
       const rows = logger.list({}, 2);
       assert.strictEqual(rows.length, 2);
-      assert.deepStrictEqual(rows.map((r) => r.sequence), [3, 4]);
+      // Newest first: the two most recent records, most recent first.
+      assert.deepStrictEqual(rows.map((r) => r.sequence), [4, 3]);
       assert.strictEqual(logger.list({ model: 'nope' }, 10).length, 0);
     } finally {
       rmrf(dir);
