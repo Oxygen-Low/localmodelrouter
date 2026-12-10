@@ -319,20 +319,46 @@ function createAutoUpdater({ scriptPath, onClose, cwd, intervalMs, branch: reque
     // If this process is attached to a terminal, keep the restarted copy in that
     // same terminal (inherit stdio, stay in the foreground). If it was started in
     // the background, restart detached so it keeps running without a console.
+    //
+    // Windows is the exception: there a child that is not detached is terminated
+    // as soon as its parent exits, so the restarted copy must always be detached
+    // (even in a terminal). A detached process cannot use the parent's terminal,
+    // so its output is redirected to restart.log instead of being lost.
     const inTerminal = Boolean(process.stdout.isTTY);
+    const mustDetach = !inTerminal || process.platform === 'win32';
+    let stdio = inTerminal && !mustDetach ? 'inherit' : 'ignore';
+    let logFd = null;
+    let outputFile = null;
+    if (inTerminal && mustDetach) {
+      outputFile = path.join(repoRoot, '.localmodelrouter', 'restart.log');
+      try {
+        fs.mkdirSync(path.dirname(outputFile), { recursive: true });
+        logFd = fs.openSync(outputFile, 'a');
+        stdio = ['ignore', logFd, logFd];
+      } catch {
+        outputFile = null;
+        stdio = 'ignore';
+      }
+    }
     try {
       const child = spawn(process.execPath, [entryPath, ...process.argv.slice(2)], {
-        detached: !inTerminal,
-        stdio: inTerminal ? 'inherit' : 'ignore',
+        detached: mustDetach,
+        stdio,
         cwd: repoRoot,
-        windowsHide: !inTerminal, // no console window for detached restarts on Windows
+        windowsHide: mustDetach, // no console window for detached restarts on Windows
         env: { ...process.env, [RESTART_ENV]: targetSha },
       });
       child.on('error', (err) => log(`[auto-update] restarted child failed: ${err.message}`));
       child.unref();
-      log(`[auto-update] restarted as pid ${child.pid}${inTerminal ? ' in this terminal' : ''}`);
+      const where = inTerminal && !mustDetach ? ' in this terminal' : '';
+      const output = outputFile ? ` (output: ${outputFile})` : '';
+      log(`[auto-update] restarted as pid ${child.pid}${where}${output}`);
     } catch (err) {
       log(`[auto-update] failed to restart: ${err.message}`);
+    } finally {
+      if (logFd !== null) {
+        try { fs.closeSync(logFd); } catch { /* the child has its own copy */ }
+      }
     }
   }
 

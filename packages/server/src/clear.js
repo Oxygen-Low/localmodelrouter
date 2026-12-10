@@ -18,7 +18,7 @@ const { resolveDataDir } = require('./config');
  * missed; the server recreates it on startup.
  */
 
-const UPDATE_STATE_FILES = ['update-state.json', 'auto-update.log'];
+const UPDATE_STATE_FILES = ['update-state.json', 'auto-update.log', 'restart.log'];
 
 const HELP = `Factory-reset the server: deletes accounts, registered hosts, usage
 logs, the session secret, the signup key, and auto-update state.

@@ -521,6 +521,11 @@ async function main() {
       fs.writeFileSync(path.join(seed, 'package.json'), '{"name":"loop-test","version":"1.0.0"}\n');
       const entrySource = (version) => `'use strict';
 // version ${version}
+if (process.platform === 'win32') {
+  // Exercise the terminal restart path. On Windows the restarted copy must be
+  // detached or it is killed the moment this process exits.
+  Object.defineProperty(process.stdout, 'isTTY', { value: true, configurable: true });
+}
 const { createAutoUpdater } = require(${JSON.stringify(path.join(__dirname, '..', 'packages', 'shared', 'src', 'auto-update.js'))});
 const updater = createAutoUpdater({
   scriptPath: __filename,
