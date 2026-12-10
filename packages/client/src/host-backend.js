@@ -1,15 +1,28 @@
 'use strict';
 
-const { formatSSE, BEARER_PREFIX } = require('@lmr/shared');
+const {
+  formatSSE,
+  BEARER_PREFIX,
+  MODALITY_HEADER,
+  MODALITY_CHAT,
+  MEDIA_PATHS,
+  normalizeModality,
+} = require('@lmr/shared');
 
 const HOST_TIMEOUT_MS = 120000;
+// Video generation can take many minutes; media requests get their own budget.
+const MEDIA_TIMEOUT_MS = 600000;
 
 /**
  * The host backend: the decoupling boundary between the router and the local
  * inference engines. The server speaks plain OpenAI Chat SSE; this module
  * translates that into Ollama (NDJSON) or Unsloth (already OpenAI-compatible).
  *
- * @param {Map} modelMap  model -> { backend, backendUrl }
+ * Media requests (X-LMR-Modality: image|audio|video) are forwarded unchanged to
+ * the backend's canonical OpenAI-style generation path and the response is
+ * streamed straight back (JSON or raw media bytes).
+ *
+ * @param {Map} modelMap  model -> { backend, backendUrl, modality }
  * @param {() => object} getConfig  returns current config (reads live apiKey)
  */
 function createHostBackend(modelMap, getConfig) {
@@ -26,11 +39,35 @@ function createHostBackend(modelMap, getConfig) {
         error: { message: `model "${body.model}" is not hosted on this node`, type: 'invalid_request_error' },
       });
     }
+    const modality = normalizeModality(req.headers[MODALITY_HEADER.toLowerCase()]);
     try {
       // These are async: they must be awaited, otherwise a mid-stream failure
       // escapes this try/catch as an unhandled rejection and crashes Node.
+      if (modality !== MODALITY_CHAT) {
+        if (target.backend === 'ollama') {
+          return res.status(501).json({
+            error: {
+              message: `ollama cannot generate ${modality}; host this model from an OpenAI-compatible server`,
+              type: 'invalid_request_error',
+            },
+          });
+        }
+        if (target.backend !== 'unsloth' && target.backend !== 'openai') {
+          return res.status(501).json({ error: { message: `backend ${target.backend} cannot generate ${modality}` } });
+        }
+        return await forwardMedia(target, modality, body, res, getConfig);
+      }
       if (target.backend === 'ollama') return await forwardOllama(target, body, res);
-      if (target.backend === 'unsloth') return await forwardUnsloth(target, body, res, getConfig);
+      if (target.backend === 'unsloth' || target.backend === 'openai') {
+        return await forwardOpenAICompatible(
+          target,
+          '/v1/chat/completions',
+          { ...body, stream: true },
+          res,
+          backendKey(target, getConfig),
+          HOST_TIMEOUT_MS
+        );
+      }
       return res.status(501).json({ error: { message: `unsupported backend ${target.backend}` } });
     } catch (err) {
       if (!res.headersSent) {
@@ -187,26 +224,38 @@ async function forwardOllama(target, body, res) {
   }
 }
 
-async function forwardUnsloth(target, body, res, getConfig) {
+/**
+ * The key for an OpenAI-compatible backend. Keys live in this client's config
+ * and are sent only to the local backend, never to the router.
+ */
+function backendKey(target, getConfig) {
+  const cfg = typeof getConfig === 'function' ? getConfig() : {};
+  return target.backend === 'unsloth' ? cfg.unslothApiKey : cfg.openaiApiKey;
+}
+
+/**
+ * POST to an OpenAI-compatible path on the backend and pipe the answer back
+ * unchanged. Used for chat SSE as well as media responses (JSON for images and
+ * video, raw bytes for speech) so binary payloads are never re-encoded.
+ */
+async function forwardOpenAICompatible(target, upstreamPath, body, res, key, timeoutMs) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), HOST_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    // Unsloth Desktop requires a bearer token for its API; the key is stored
-    // in this client's config (never sent to the router).
-    const cfg = typeof getConfig === 'function' ? getConfig() : {};
     const headers = { 'Content-Type': 'application/json' };
-    if (cfg.unslothApiKey) headers.Authorization = `Bearer ${cfg.unslothApiKey}`;
+    if (key) headers.Authorization = `Bearer ${key}`;
+
     let r;
     try {
-      r = await fetch(`${target.backendUrl.replace(/\/$/, '')}/v1/chat/completions`, {
+      r = await fetch(`${target.backendUrl.replace(/\/$/, '')}${upstreamPath}`, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ ...body, stream: true }),
+        body: JSON.stringify(body),
         signal: controller.signal,
       });
     } catch (err) {
-      if (err.name === 'AbortError') return failJson(res, 504, 'unsloth request timed out');
-      return failJson(res, 502, `unsloth unreachable: ${err.message}`);
+      if (err.name === 'AbortError') return failJson(res, 504, `${target.backend} request timed out`);
+      return failJson(res, 502, `${target.backend} unreachable: ${err.message}`);
     }
 
     if (!r.ok) {
@@ -216,14 +265,16 @@ async function forwardUnsloth(target, body, res, getConfig) {
       return failJson(
         res,
         r.status,
-        (parsed && parsed.error && (parsed.error.message || parsed.error)) || `unsloth returned ${r.status}`,
+        (parsed && parsed.error && (parsed.error.message || parsed.error)) || `${target.backend} returned ${r.status}`,
         parsed ? undefined : detail.slice(0, 500)
       );
     }
 
     res.status(r.status || 200);
-    const contentType = r.headers.get('content-type');
-    if (contentType) res.setHeader('Content-Type', contentType);
+    for (const header of ['content-type', 'content-disposition']) {
+      const value = r.headers.get(header);
+      if (value) res.setHeader(header, value);
+    }
     res.setHeader('Cache-Control', 'no-cache');
     if (typeof res.flushHeaders === 'function') res.flushHeaders();
 
@@ -232,19 +283,34 @@ async function forwardUnsloth(target, body, res, getConfig) {
       return;
     }
 
-    // Pass the SSE bytes through unchanged. Re-serialising individual data
-    // lines used to drop `event:` lines (breaking Anthropic clients) and any
-    // comment/keep-alive frames.
+    // Pass the bytes through unchanged. Re-serialising individual data lines
+    // used to drop `event:` lines (breaking Anthropic clients) and any
+    // comment/keep-alive frames; it would also corrupt binary audio.
     const reader = r.body.getReader();
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
-      if (!res.writableEnded && !res.destroyed) res.write(Buffer.from(value));
+      if (res.writableEnded || res.destroyed) {
+        controller.abort();
+        break;
+      }
+      res.write(Buffer.from(value));
     }
     if (!res.writableEnded) res.end();
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function forwardMedia(target, modality, body, res, getConfig) {
+  return forwardOpenAICompatible(
+    target,
+    MEDIA_PATHS[modality],
+    body,
+    res,
+    backendKey(target, getConfig),
+    MEDIA_TIMEOUT_MS
+  );
 }
 
 module.exports = { createHostBackend };

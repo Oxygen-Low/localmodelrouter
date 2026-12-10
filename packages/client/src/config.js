@@ -22,8 +22,9 @@ function defaultConfig() {
     ollamaUrl: DEFAULT_OLLAMA_URL,
     unslothUrl: null,
     unslothApiKey: null,
+    openaiApiKey: null, // optional key for OpenAI-compatible media backends
     apiKey: null, // server token, from sign-in
-    hostedModels: [], // [{ model, backend, backendUrl }] persisted across restarts
+    hostedModels: [], // [{ model, backend, backendUrl, modality }] persisted across restarts
   };
 }
 

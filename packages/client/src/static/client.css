@@ -149,6 +149,21 @@ button.secondary { background: var(--panel-2); border: 1px solid var(--border); 
 }
 .model-row .name { font-family: ui-monospace, Mono, monospace; font-size: 13px; }
 .model-row .meta { color: var(--muted); font-size: 11px; }
+.model-controls { display: flex; align-items: center; gap: 10px; flex: none; }
+.modality-pick {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.modality-pick select {
+  width: auto;
+  margin: 0;
+  padding: 4px 8px;
+  font-size: 12px;
+}
 
 /* Toggle switch */
 .switch { position: relative; display: inline-block; width: 44px; height: 24px; }

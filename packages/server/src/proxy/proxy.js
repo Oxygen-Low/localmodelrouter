@@ -1,6 +1,6 @@
 'use strict';
 
-const { sseData, formatSSE } = require('@lmr/shared');
+const { sseData, formatSSE, normalizeModality, MODALITY_CHAT } = require('@lmr/shared');
 const {
   anthropicRequestToOpenAI,
   openAIChunkToAnthropicEvents,
@@ -10,16 +10,37 @@ const {
   openAIResponseToAnthropic,
 } = require('./convert');
 const { forwardToHost, UpstreamError } = require('./forward');
+const { createMediaProxy } = require('./media');
 
 /**
  * Build the /v1/* proxy handlers bound to the registry, usage logger, and
  * config. The server only routes and converts — it never generates.
  */
-function createProxy({ registry, usageLogger, proxyTimeoutMs }) {
+function createProxy({ registry, usageLogger, proxyTimeoutMs, mediaTimeoutMs }) {
+  const chatOpenAI = createHandler({ format: 'openai', registry, usageLogger, proxyTimeoutMs });
+  const media = createMediaProxy({
+    registry,
+    usageLogger,
+    mediaTimeoutMs: mediaTimeoutMs || proxyTimeoutMs,
+  });
+  const mediaHandlers = {
+    image: media.handleImageGenerations,
+    audio: media.handleAudioSpeech,
+    video: media.handleVideoGenerations,
+  };
+
   return {
     handleModels: handleModels(registry),
     handleMessages: createHandler({ format: 'anthropic', registry, usageLogger, proxyTimeoutMs }),
-    handleChatCompletions: createHandler({ format: 'openai', registry, usageLogger, proxyTimeoutMs }),
+    handleChatCompletions: chatOpenAI,
+    ...media,
+    // Session-authenticated dispatcher for the dashboard's media test tab:
+    // POST /api/generate/:modality with the same body the /v1 endpoint takes.
+    handleGeneration: (req, res) => {
+      const modality = normalizeModality(req.params && req.params.modality);
+      if (modality === MODALITY_CHAT) return chatOpenAI(req, res);
+      return mediaHandlers[modality](req, res);
+    },
   };
 }
 
@@ -39,6 +60,7 @@ function handleModels(registry) {
           created: 0,
           owned_by: 'node',
           host: `${host.host}:${host.port}`,
+          modality: normalizeModality(model && model.modality),
         });
       }
     }

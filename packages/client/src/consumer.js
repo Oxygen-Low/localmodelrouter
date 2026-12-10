@@ -76,6 +76,9 @@ function createConsumer(serverClient) {
   return {
     handleMessages: (req, res) => proxy(req, res, '/v1/messages'),
     handleChatCompletions: (req, res) => proxy(req, res, '/v1/chat/completions'),
+    handleImages: (req, res) => proxy(req, res, '/v1/images/generations'),
+    handleAudioSpeech: (req, res) => proxy(req, res, '/v1/audio/speech'),
+    handleVideos: (req, res) => proxy(req, res, '/v1/videos/generations'),
     handleModels: async (req, res) => {
       try {
         const data = await serverClient.listModels();

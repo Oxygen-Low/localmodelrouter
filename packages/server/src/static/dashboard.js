@@ -183,8 +183,8 @@ function renderModels(hosts) {
   const map = new Map();
   for (const h of hosts) {
     for (const m of h.models || []) {
-      if (!map.has(m.model)) map.set(m.model, []);
-      map.get(m.model).push(h);
+      if (!map.has(m.model)) map.set(m.model, { hosts: [], modality: m.modality || 'chat' });
+      map.get(m.model).hosts.push(h);
     }
   }
   els.modelsBody.innerHTML = '';
@@ -192,11 +192,14 @@ function renderModels(hosts) {
     els.modelsBody.innerHTML = `<tr><td colspan="3" class="muted">No models hosted yet.</td></tr>`;
     return;
   }
-  for (const [model, hs] of map) {
+  for (const [model, entry] of map) {
     const tr = document.createElement('tr');
-    tr.innerHTML = `<td><span class="tag">${escapeHtml(model)}</span></td>
-      <td>${hs.map((h) => `${escapeHtml(h.host)}:${h.port}`).join('<br/>')}</td>
-      <td>${hs.every((h) => h.status === 'online')
+    const modality = entry.modality !== 'chat'
+      ? ` <span class="badge modality">${escapeHtml(entry.modality)}</span>`
+      : '';
+    tr.innerHTML = `<td><span class="tag">${escapeHtml(model)}</span>${modality}</td>
+      <td>${entry.hosts.map((h) => `${escapeHtml(h.host)}:${h.port}`).join('<br/>')}</td>
+      <td>${entry.hosts.every((h) => h.status === 'online')
         ? '<span class="badge online">online</span>'
         : '<span class="badge offline">mixed</span>'}</td>`;
     els.modelsBody.appendChild(tr);
@@ -213,7 +216,7 @@ function renderHosts(hosts) {
     const tr = document.createElement('tr');
     tr.innerHTML = `<td>${escapeHtml(h.host)}</td>
       <td>${h.port}</td>
-      <td>${(h.models || []).map((m) => `<span class="tag">${escapeHtml(m.model)}</span>`).join('')}</td>
+      <td>${(h.models || []).map((m) => `<span class="tag">${escapeHtml(m.model)}</span>${m.modality && m.modality !== 'chat' ? ` <span class="badge modality">${escapeHtml(m.modality)}</span>` : ''}`).join(' ')}</td>
       <td>${fmtTime(h.lastSeen)}</td>
       <td><span class="badge ${escapeAttr(h.status)}">${escapeAttr(h.status)}</span></td>`;
     els.hostsBody.appendChild(tr);
@@ -261,20 +264,22 @@ const chat = {
   streaming: false,
   controller: null,
   modelsSignature: null,
+  modelModalities: new Map(), // model -> chat|image|audio|video
 };
 
 function renderChatModels(hosts) {
-  const models = [];
+  const modalities = new Map();
   for (const h of hosts) {
     if (h.status !== 'online') continue;
     for (const m of h.models || []) {
-      if (m.model && !models.includes(m.model)) models.push(m.model);
+      if (m.model && !modalities.has(m.model)) modalities.set(m.model, m.modality || 'chat');
     }
   }
-  models.sort();
-  const signature = models.join('\n');
+  const models = [...modalities.keys()].sort();
+  const signature = models.map((id) => `${id}:${modalities.get(id)}`).join('\n');
   if (signature === chat.modelsSignature) return;
   chat.modelsSignature = signature;
+  chat.modelModalities = modalities;
 
   const previous = els.chatModel.value;
   els.chatModel.innerHTML = '';
@@ -286,9 +291,10 @@ function renderChatModels(hosts) {
     els.chatModel.disabled = true;
   } else {
     for (const id of models) {
+      const modality = modalities.get(id);
       const opt = document.createElement('option');
       opt.value = id;
-      opt.textContent = id;
+      opt.textContent = modality === 'chat' ? id : `${id} (${modality})`;
       els.chatModel.appendChild(opt);
     }
     els.chatModel.disabled = false;
@@ -297,9 +303,23 @@ function renderChatModels(hosts) {
   updateChatControls();
 }
 
+function selectedModality() {
+  return chat.modelModalities.get(els.chatModel.value) || 'chat';
+}
+
 function updateChatControls() {
   els.chatSend.disabled = chat.streaming || els.chatModel.disabled || !els.chatModel.value;
   els.chatSend.textContent = chat.streaming ? 'Sending…' : 'Send';
+  const modality = selectedModality();
+  els.chatInput.placeholder = modality === 'chat'
+    ? 'Type a message… Enter to send, Shift+Enter for a new line'
+    : modality === 'image'
+      ? 'Describe the image to generate…'
+      : modality === 'audio'
+        ? 'Text to speak…'
+        : 'Describe the video to generate…';
+  const systemBox = els.chatSystem.closest('details');
+  if (systemBox) systemBox.classList.toggle('hidden', modality !== 'chat');
 }
 
 function scrollChat() {
@@ -423,6 +443,8 @@ async function sendChat() {
     els.chatStatus.textContent = 'No online model to talk to.';
     return;
   }
+  const modality = selectedModality();
+  if (modality !== 'chat') return sendMedia(model, modality, text);
 
   els.chatInput.value = '';
   chat.history.push({ role: 'user', content: text });
@@ -531,6 +553,106 @@ async function sendChat() {
       updateChatControls();
     }
   }
+}
+
+// ---- Media generation (image / audio / video) ---------------------------
+
+// Media models return a payload instead of a token stream: JSON with a URL or
+// base64 blob for images/video, or raw audio bytes for speech. Render whichever
+// arrives as the matching element inside the chat log.
+async function sendMedia(model, modality, promptText) {
+  els.chatInput.value = '';
+  addChatBubble('user', promptText);
+  const bubble = addChatBubble('assistant', '');
+  bubble.classList.add('typing');
+  els.chatStatus.textContent = `Generating ${modality} with ${model}…`;
+
+  const controller = new AbortController();
+  chat.streaming = true;
+  chat.controller = controller;
+  updateChatControls();
+
+  try {
+    const body = { model };
+    if (modality === 'audio') {
+      body.input = promptText;
+      body.voice = 'alloy';
+      body.response_format = 'mp3';
+    } else {
+      body.prompt = promptText;
+      if (modality === 'image') body.response_format = 'b64_json';
+    }
+    const res = await fetch(`/api/generate/${modality}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error((err.error && err.error.message) || `HTTP ${res.status}`);
+    }
+    const node = await mediaNodeFromResponse(modality, res);
+    bubble.classList.remove('typing');
+    bubble.textContent = '';
+    bubble.appendChild(node);
+    els.chatStatus.textContent = '';
+  } catch (err) {
+    bubble.classList.remove('typing');
+    bubble.className = 'msg error';
+    bubble.textContent = err.name === 'AbortError' ? 'Generation cancelled.' : err.message || String(err);
+    els.chatStatus.textContent = '';
+  } finally {
+    if (chat.controller === controller) {
+      chat.streaming = false;
+      chat.controller = null;
+      updateChatControls();
+    }
+  }
+}
+
+async function mediaNodeFromResponse(modality, res) {
+  const contentType = res.headers.get('content-type') || '';
+  if (contentType.includes('application/json')) {
+    const payload = await res.json();
+    const item = (payload && Array.isArray(payload.data) && payload.data[0]) || payload || {};
+    const base64 = item.b64_json || item.audio;
+    const mime = modality === 'image' ? 'image/png' : modality === 'audio' ? 'audio/mpeg' : 'video/mp4';
+    const src = base64
+      ? `data:${mime};base64,${base64}`
+      : item.url || item.video_url || item.audio_url;
+    if (!src) throw new Error('The host returned no media URL or payload.');
+    return mediaNode(modality, src);
+  }
+  // Binary payload (speech): keep the bytes in a blob URL and release it once
+  // the element has consumed it.
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const node = mediaNode(modality, url);
+  node.addEventListener(modality === 'image' ? 'load' : 'loadedmetadata', () => URL.revokeObjectURL(url), { once: true });
+  return node;
+}
+
+function mediaNode(modality, src) {
+  if (modality === 'image') {
+    const img = document.createElement('img');
+    img.className = 'gen-media';
+    img.alt = 'Generated image';
+    img.src = src;
+    return img;
+  }
+  if (modality === 'audio') {
+    const audio = document.createElement('audio');
+    audio.className = 'gen-media';
+    audio.controls = true;
+    audio.src = src;
+    return audio;
+  }
+  const video = document.createElement('video');
+  video.className = 'gen-media';
+  video.controls = true;
+  video.src = src;
+  return video;
 }
 
 async function refresh() {

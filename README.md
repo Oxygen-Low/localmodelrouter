@@ -13,6 +13,8 @@ can both **host** models it owns and **consume** the pooled models.
   can see who used what.
 - 📊 **Usage logging** — every generation is recorded (who, which model, which host,
   token counts, status).
+- 🎨 **Image, audio, and video** — models are pooled by modality; the router exposes
+  OpenAI-style generation endpoints and streams the host's response back unchanged.
 
 ## Requirements
 
@@ -68,6 +70,21 @@ The **server never generates**. A request to the router is converted to the host
 format, forwarded to whichever client is hosting the model, streamed back, converted
 to the requested format (Anthropic ↔ OpenAI), and logged.
 
+### Modalities
+
+Every hosted model has a **modality**: `chat` (default), `image`, `audio`, or
+`video`. The router only sends a request to a host that advertises the model for
+that modality. Chat requests stream token deltas; media requests are forwarded
+to the host unchanged and the host's answer is passed back as-is (JSON for
+images/video, raw audio bytes for speech). Pick the modality next to a model in
+the client UI before sharing it.
+
+Hosts can serve media models from any **OpenAI-compatible** inference server
+(image generators, TTS engines, video models) pointed at through the client's
+Unsloth / OpenAI-compatible URL field. Ollama is chat-only. Media requests get a
+longer timeout than chat (`MEDIA_TIMEOUT_MS`, default 10 minutes) because video
+generation is slow.
+
 ### Client first run
 
 1. Open <http://localhost:8090>, enter the router's IP (and optional port) and
@@ -106,6 +123,35 @@ router.
   registration. Every access is logged with the token's owner, the model, the host, and
   token counts — viewable in the dashboard's usage view.
 - `POST /api/token/reset` → mint a new token if the old one was lost.
+
+## Generating media
+
+Media models are used exactly like chat models: through the router, with the
+same bearer token. The endpoints are OpenAI-shaped and the request body is
+forwarded to the host unchanged, so backend-specific fields (steps, size,
+voice, fps, …) pass straight through.
+
+```bash
+# Image
+curl http://localhost:8080/v1/images/generations \
+  -H "Authorization: Bearer $LMR_TOKEN" -H "Content-Type: application/json" \
+  -d '{"model":"sdxl","prompt":"a red panda","response_format":"b64_json"}'
+
+# Speech (response is raw audio bytes)
+curl http://localhost:8080/v1/audio/speech \
+  -H "Authorization: Bearer $LMR_TOKEN" -H "Content-Type: application/json" \
+  -d '{"model":"kokoro","input":"hello there","voice":"alloy"}' --output hello.mp3
+
+# Video
+curl http://localhost:8080/v1/videos/generations \
+  -H "Authorization: Bearer $LMR_TOKEN" -H "Content-Type: application/json" \
+  -d '{"model":"wan2.1","prompt":"waves at sunset"}'
+```
+
+The same endpoints are available on every client's consumer port (`:8090`), and
+`GET /v1/models` reports each model's `modality`. The dashboard's Chat / Test tab
+renders generated images, plays audio, and shows video when the selected model
+is a media model.
 
 ## Resetting the server
 
@@ -149,6 +195,9 @@ touched.
 | `GET /v1/models` | Pooled models with the hosting node |
 | `POST /v1/messages` | Anthropic Messages proxy (streams) |
 | `POST /v1/chat/completions` | OpenAI Chat proxy (streams) |
+| `POST /v1/images/generations` | Image generation proxy (JSON passthrough) |
+| `POST /v1/audio/speech` | Text-to-speech proxy (streams audio bytes) |
+| `POST /v1/videos/generations` | Video generation proxy (JSON passthrough) |
 | `GET /` | Dashboard |
 
 ### Client (the node)
@@ -163,6 +212,7 @@ touched.
 | `POST /api/host/toggle` | Mark a model accessible by others (requires login) |
 | `GET /api/host/models` | Models this node is hosting |
 | `POST /v1/messages` / `POST /v1/chat/completions` / `GET /v1/models` | Consumer proxy → router |
+| `POST /v1/images/generations` / `POST /v1/audio/speech` / `POST /v1/videos/generations` | Media consumer proxy → router |
 | `POST /lmr/host` | Host backend (the router calls this to generate on this machine) |
 
 ## Development
@@ -171,6 +221,10 @@ touched.
 # End-to-end test: server <-> client host backend <-> fake Ollama.
 # Requires the server (:8093), client (:8090), and fake-ollama (:11434) running.
 node test/integration.js
+
+# Self-contained unit + media tests (spin up their own servers).
+node test/unit.js
+node test/media.js
 ```
 
 The test spins up a fake Ollama, points a client at the router, hosts a model, and
@@ -181,8 +235,8 @@ and that usage is logged.
 
 ```
 packages/
-  shared/   SSE helpers, constants
-  server/   router: auth, registry, usage, Anthropic↔OpenAI proxy, dashboard
+  shared/   SSE helpers, constants, modalities
+  server/   router: auth, registry, usage, Anthropic↔OpenAI proxy, media proxy, dashboard
   client/   node: config, autodetect, host backend, consumer proxy, UI
-test/       fake Ollama + integration test
+test/       fake Ollama + integration/unit/media tests
 ```

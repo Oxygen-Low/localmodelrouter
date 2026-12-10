@@ -45,6 +45,7 @@ function createApp({ config, saveConfig, serverClient, modelMap, registrySync, a
       ollamaUrl: cfg.ollamaUrl,
       unslothUrl: cfg.unslothUrl,
       hasUnslothApiKey: !!cfg.unslothApiKey,
+      hasOpenaiApiKey: !!cfg.openaiApiKey,
       detectedModels: autodetect.detected,
       hostedModels: registrySync.currentModels(),
     });
@@ -121,13 +122,19 @@ function createApp({ config, saveConfig, serverClient, modelMap, registrySync, a
   }));
 
   app.post('/api/config/local', (req, res) => {
-    const { ollamaUrl, unslothUrl, unslothApiKey } = req.body || {};
+    const { ollamaUrl, unslothUrl, unslothApiKey, openaiApiKey } = req.body || {};
     const next = { ...config() };
     if (typeof ollamaUrl === 'string' && ollamaUrl.trim()) next.ollamaUrl = ollamaUrl.trim();
     if (typeof unslothUrl === 'string') next.unslothUrl = unslothUrl.trim() || null;
     if (typeof unslothApiKey === 'string' && unslothApiKey.trim()) next.unslothApiKey = unslothApiKey.trim();
+    if (typeof openaiApiKey === 'string' && openaiApiKey.trim()) next.openaiApiKey = openaiApiKey.trim();
     saveConfig(next);
-    return res.json({ ok: true, unslothUrl: next.unslothUrl, hasUnslothApiKey: !!next.unslothApiKey });
+    return res.json({
+      ok: true,
+      unslothUrl: next.unslothUrl,
+      hasUnslothApiKey: !!next.unslothApiKey,
+      hasOpenaiApiKey: !!next.openaiApiKey,
+    });
   });
 
   app.post('/api/logout', asyncHandler(async (req, res) => {
@@ -190,14 +197,14 @@ function createApp({ config, saveConfig, serverClient, modelMap, registrySync, a
         error: { message: 'connect to a router server (with an API token) before sharing models' },
       });
     }
-    const { model, backend, backendUrl, on } = req.body || {};
+    const { model, backend, backendUrl, on, modality } = req.body || {};
     if (!model || backend == null) {
       return res.status(400).json({ error: { message: 'model and backend are required' } });
     }
     if (on && !backendUrl) {
       return res.status(400).json({ error: { message: 'backendUrl is required when hosting a model' } });
     }
-    const result = await registrySync.toggleModel(model, backend, backendUrl, !!on);
+    const result = await registrySync.toggleModel(model, backend, backendUrl, !!on, modality);
     return res.json({ hostedModels: registrySync.currentModels(), warning: result && result.warning });
   }));
 
@@ -210,6 +217,9 @@ function createApp({ config, saveConfig, serverClient, modelMap, registrySync, a
   app.get('/v1/models', consumer.handleModels);
   app.post('/v1/messages', asyncHandler(consumer.handleMessages));
   app.post('/v1/chat/completions', asyncHandler(consumer.handleChatCompletions));
+  app.post('/v1/images/generations', asyncHandler(consumer.handleImages));
+  app.post('/v1/audio/speech', asyncHandler(consumer.handleAudioSpeech));
+  app.post('/v1/videos/generations', asyncHandler(consumer.handleVideos));
 
   // ---- Host backend (server calls this) ----------------------------------
 

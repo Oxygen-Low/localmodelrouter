@@ -8,8 +8,8 @@ const os = require('os');
 const path = require('path');
 
 const SERVER = process.env.SERVER_URL || 'http://localhost:8093';
-const CLIENT = 'http://localhost:8090';
-const OLLAMA = 'http://localhost:11434';
+const CLIENT = process.env.CLIENT_URL || 'http://localhost:8090';
+const OLLAMA = process.env.OLLAMA_URL || 'http://localhost:11434';
 
 let passed = 0;
 let failed = 0;

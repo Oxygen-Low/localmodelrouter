@@ -9,7 +9,7 @@ const { createApp } = require('./app');
 const { probeUnsloth, testUnslothUrl } = require('./autodetect/unsloth');
 const { detectOllama } = require('./autodetect/ollama');
 const path = require('path');
-const { REACHABILITY_INTERVAL_MS, DEFAULT_CLIENT_PORT, createAutoUpdater } = require('@lmr/shared');
+const { REACHABILITY_INTERVAL_MS, DEFAULT_CLIENT_PORT, createAutoUpdater, normalizeModality } = require('@lmr/shared');
 
 function main() {
   let cfg = loadConfig();
@@ -25,7 +25,11 @@ function main() {
   // keeps advertising them instead of silently dropping out of the pool.
   for (const m of Array.isArray(cfg.hostedModels) ? cfg.hostedModels : []) {
     if (m && typeof m.model === 'string' && m.backend && m.backendUrl) {
-      modelMap.set(m.model, { backend: m.backend, backendUrl: m.backendUrl });
+      modelMap.set(m.model, {
+        backend: m.backend,
+        backendUrl: m.backendUrl,
+        modality: normalizeModality(m.modality),
+      });
     }
   }
   const autodetect = {

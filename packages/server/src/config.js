@@ -44,6 +44,8 @@ function loadConfig(env = process.env) {
     signupKey,
     heartbeatTTL: parseInt(env.HEARTBEAT_TTL, 10) || 45000,
     proxyTimeoutMs: parseInt(env.PROXY_TIMEOUT_MS, 10) || 120000,
+    // Media generation (especially video) routinely outlives a chat request.
+    mediaTimeoutMs: parseInt(env.MEDIA_TIMEOUT_MS, 10) || 600000,
   };
 }
 

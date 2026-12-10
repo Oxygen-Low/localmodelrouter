@@ -123,6 +123,7 @@ tr:last-child td { border-bottom: none; }
 }
 .badge.online { background: rgba(63,185,80,.15); color: var(--ok); }
 .badge.offline { background: rgba(248,81,73,.15); color: var(--bad); }
+.badge.modality { background: rgba(91,140,255,.15); color: var(--accent); }
 
 .tag {
   display: inline-block;
@@ -274,6 +275,16 @@ button:disabled { opacity: .5; cursor: not-allowed; filter: none; }
 }
 
 @keyframes chat-blink { 50% { opacity: 0; } }
+
+/* Generated media rendered inside a chat bubble. */
+.gen-media {
+  display: block;
+  max-width: 100%;
+  max-height: 420px;
+  border-radius: 8px;
+}
+.msg.assistant audio.gen-media,
+.msg.assistant video.gen-media { width: 100%; }
 
 /* ---- Reasoning panel --------------------------------------------------- */
 

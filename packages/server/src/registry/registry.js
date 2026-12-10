@@ -1,5 +1,7 @@
 'use strict';
 
+const { MODALITY_CHAT, normalizeModality } = require('@lmr/shared');
+
 /**
  * Registry of client host nodes and routing helpers.
  *
@@ -7,6 +9,9 @@
  * an online host that advertises the requested model using a simple
  * round-robin counter per model (even spread; consistent-hashing is a later
  * optimization).
+ *
+ * A model entry may also carry a modality (chat/image/audio/video); a request
+ * only goes to a host that advertises the model for that modality.
  */
 class Registry {
   constructor(store) {
@@ -47,17 +52,22 @@ class Registry {
   }
 
   /**
-   * Pick an online host that advertises `model`, round-robin per model.
+   * Pick an online host that advertises `model` for `modality`, round-robin
+   * per model+modality. Entries without a modality are chat models (older
+   * clients), so plain text requests keep matching them.
    * @param {string} model
+   * @param {string} [modality]
    * @returns {object|null}
    */
-  selectHostForModel(model) {
+  selectHostForModel(model, modality = MODALITY_CHAT) {
+    const wanted = normalizeModality(modality);
     const hosts = this.store.listHosts({ onlineOnly: true }).filter(
-      (h) => (h.models || []).some((m) => m.model === model)
+      (h) => (h.models || []).some((m) => m && m.model === model && normalizeModality(m.modality) === wanted)
     );
     if (hosts.length === 0) return null;
-    const i = (this._rr.get(model) || 0) % hosts.length;
-    this._rr.set(model, i + 1);
+    const key = `${wanted}:${model}`;
+    const i = (this._rr.get(key) || 0) % hosts.length;
+    this._rr.set(key, i + 1);
     return hosts[i];
   }
 }

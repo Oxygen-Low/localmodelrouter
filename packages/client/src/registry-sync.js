@@ -1,5 +1,7 @@
 'use strict';
 
+const { normalizeModality } = require('@lmr/shared');
+
 /**
  * Node-owned synchronization with the router server:
  *  - registers this node (with the currently-hosted models) on startup
@@ -39,10 +41,10 @@ class RegistrySync {
     this.registered = true;
   }
 
-  async toggleModel(model, backend, backendUrl, on) {
+  async toggleModel(model, backend, backendUrl, on, modality = 'chat') {
     const previous = this.modelMap.get(model);
     if (on) {
-      this.modelMap.set(model, { backend, backendUrl });
+      this.modelMap.set(model, { backend, backendUrl, modality: normalizeModality(modality) });
     } else {
       this.modelMap.delete(model);
     }

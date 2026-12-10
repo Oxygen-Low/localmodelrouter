@@ -172,6 +172,20 @@ async function main() {
     ]);
   });
 
+  await test('selectHostForModel matches the requested modality', () => {
+    const hosts = [
+      { nodeId: 'image-host', models: [{ model: 'm', modality: 'image' }] },
+      { nodeId: 'chat-host', models: [{ model: 'm', modality: 'chat' }] },
+      { nodeId: 'legacy-host', models: [{ model: 'legacy' }] },
+    ];
+    const registry = new Registry({ heartbeatTTL: 1000, listHosts: () => hosts });
+    assert.strictEqual(registry.selectHostForModel('m', 'image').nodeId, 'image-host');
+    assert.strictEqual(registry.selectHostForModel('m').nodeId, 'chat-host');
+    assert.strictEqual(registry.selectHostForModel('legacy', 'chat').nodeId, 'legacy-host');
+    assert.strictEqual(registry.selectHostForModel('legacy', 'video'), null);
+    assert.strictEqual(registry.selectHostForModel('m', 'audio'), null);
+  });
+
   console.log('Protocol conversion');
   await test('Anthropic request maps system, stop sequences, tools, and tool results', () => {
     const req = convert.anthropicRequestToOpenAI({

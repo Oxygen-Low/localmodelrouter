@@ -20,8 +20,14 @@ const els = {
   detectedNote: document.getElementById('detected-note'),
   unslothUrl: document.getElementById('unsloth-url'),
   unslothKey: document.getElementById('unsloth-key'),
+  openaiKey: document.getElementById('openai-key'),
   unslothSave: document.getElementById('unsloth-save'),
 };
+
+// What a hosted model can produce. Mirrors @lmr/shared MODALITIES.
+const MODALITIES = ['chat', 'image', 'audio', 'video'];
+// Last kind picked per model, so toggling a model off/on keeps the choice.
+const chosenModality = new Map();
 
 let currentStatus = null;
 
@@ -105,6 +111,10 @@ function fillForm(status) {
   els.unslothUrl.value = status.unslothUrl || '';
   els.unslothKey.value = '';
   els.unslothKey.placeholder = status.hasUnslothApiKey ? 'key saved — leave blank to keep' : 'sk-unsloth-…';
+  els.openaiKey.value = '';
+  els.openaiKey.placeholder = status.hasOpenaiApiKey
+    ? 'key saved — leave blank to keep'
+    : 'optional — for media servers';
 
   const url = serverUrl(status);
   els.share.classList.toggle('hidden', !url);
@@ -215,11 +225,15 @@ els.unslothSave.addEventListener('click', async () => {
   const body = { unslothUrl: els.unslothUrl.value.trim() };
   const key = els.unslothKey.value.trim();
   if (key) body.unslothApiKey = key;
+  const openaiKey = els.openaiKey.value.trim();
+  if (openaiKey) body.openaiApiKey = openaiKey;
   try {
     await api('/api/config/local', { method: 'POST', body: JSON.stringify(body) });
     els.unslothKey.value = '';
+    els.openaiKey.value = '';
     const status = await api('/api/config/status');
     els.unslothKey.placeholder = status.hasUnslothApiKey ? 'key saved — leave blank to keep' : 'sk-unsloth-…';
+    els.openaiKey.placeholder = status.hasOpenaiApiKey ? 'key saved — leave blank to keep' : 'optional — for media servers';
     await refreshDetected();
   } catch (err) {
     alert(err.message);
@@ -232,10 +246,9 @@ async function refreshDetected() {
   try {
     const { detected, unslothManual, unslothNeedsKey, unslothUrl } =
       await api('/api/models/detected', { method: 'POST' });
-    const hosted = new Set();
-    // Re-fetch hosted to keep toggles accurate.
+    // Re-fetch hosted to keep toggles accurate: model -> { modality, ... }.
     const hostedRes = await api('/api/host/models');
-    for (const m of hostedRes.hostedModels || []) hosted.add(m.model);
+    const hosted = new Map((hostedRes.hostedModels || []).map((m) => [m.model, m]));
 
     const notes = [];
     if (currentStatus && !currentStatus.loggedIn) {
@@ -263,35 +276,72 @@ function renderModels(detected, hosted) {
   for (const m of detected) {
     const row = document.createElement('div');
     row.className = 'model-row';
-    const isHosted = hosted.has(m.model);
+    const hostedEntry = hosted.get(m.model);
+    const isHosted = !!hostedEntry;
     // Unsloth lists downloaded models too; only a loaded one can serve.
     const loaded = m.loaded !== false;
     const enabled = loaded && canHost;
-    const meta = `${m.backend} · ${m.backendUrl}${loaded ? '' : ' · not loaded in Unsloth'}`;
+    const modality = (hostedEntry && hostedEntry.modality) || chosenModality.get(m.model) || 'chat';
+    const meta = `${m.backend} · ${m.backendUrl}${loaded ? '' : ' · not loaded in Unsloth'}${isHosted ? ` · serving ${modality}` : ''}`;
+    const options = MODALITIES
+      .map((mod) => `<option value="${mod}"${mod === modality ? ' selected' : ''}>${mod}</option>`)
+      .join('');
     row.innerHTML = `
       <div>
         <div class="name">${escapeHtml(m.model)}</div>
         <div class="meta">${escapeHtml(meta)}</div>
       </div>
-      <label class="switch${enabled ? '' : ' disabled'}">
-        <input type="checkbox" ${isHosted ? 'checked' : ''} ${enabled ? '' : 'disabled'} data-model="${escapeAttr(m.model)}" data-backend="${escapeAttr(m.backend)}" data-url="${escapeAttr(m.backendUrl)}" />
-        <span class="slider"></span>
-      </label>`;
+      <div class="model-controls">
+        <label class="modality-pick">Kind
+          <select class="modality" ${enabled ? '' : 'disabled'} data-model="${escapeAttr(m.model)}" data-backend="${escapeAttr(m.backend)}" data-url="${escapeAttr(m.backendUrl)}">${options}</select>
+        </label>
+        <label class="switch${enabled ? '' : ' disabled'}">
+          <input type="checkbox" ${isHosted ? 'checked' : ''} ${enabled ? '' : 'disabled'} data-model="${escapeAttr(m.model)}" data-backend="${escapeAttr(m.backend)}" data-url="${escapeAttr(m.backendUrl)}" />
+          <span class="slider"></span>
+        </label>
+      </div>`;
     els.modelsList.appendChild(row);
   }
   els.modelsList.querySelectorAll('input[type=checkbox]').forEach((cb) => {
     cb.addEventListener('change', async (e) => {
       const { model, backend, url } = e.target.dataset;
+      const modality = e.target.closest('.model-row').querySelector('select.modality').value;
+      chosenModality.set(model, modality);
       try {
         const result = await api('/api/host/toggle', {
           method: 'POST',
-          body: JSON.stringify({ model, backend, backendUrl: url, on: e.target.checked }),
+          body: JSON.stringify({ model, backend, backendUrl: url, on: e.target.checked, modality }),
         });
         if (result && result.warning) alert(`Saved, but the router did not accept it yet: ${result.warning}`);
         refreshDetected();
       } catch (err) {
         alert(err.message);
         e.target.checked = !e.target.checked;
+      }
+    });
+  });
+  // Changing the kind of an already-hosted model re-registers it.
+  els.modelsList.querySelectorAll('select.modality').forEach((sel) => {
+    sel.addEventListener('change', async () => {
+      const row = sel.closest('.model-row');
+      const cb = row.querySelector('input[type=checkbox]');
+      chosenModality.set(cb.dataset.model, sel.value);
+      if (!cb.checked) return;
+      try {
+        await api('/api/host/toggle', {
+          method: 'POST',
+          body: JSON.stringify({
+            model: cb.dataset.model,
+            backend: cb.dataset.backend,
+            backendUrl: cb.dataset.url,
+            on: true,
+            modality: sel.value,
+          }),
+        });
+        refreshDetected();
+      } catch (err) {
+        alert(err.message);
+        refreshDetected();
       }
     });
   });

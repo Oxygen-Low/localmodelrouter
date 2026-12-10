@@ -3,10 +3,15 @@
 const path = require('path');
 const crypto = require('crypto');
 const express = require('express');
-const { sendStaticFile } = require('@lmr/shared');
+const { sendStaticFile, normalizeModelEntry } = require('@lmr/shared');
 const { hashPassword, signValue } = require('./auth/auth');
 
 const USERNAME_RE = /^[A-Za-z0-9._@-]{1,64}$/;
+
+/** Keep only well-formed model entries, with a known modality. */
+function cleanModels(models) {
+  return models.map(normalizeModelEntry).filter(Boolean);
+}
 
 /** Constant-time comparison of two secrets (hashing equalizes lengths). */
 function secretsMatch(provided, expected) {
@@ -148,7 +153,7 @@ function createApp({ store, registry, usageLogger, proxy, middleware, sessionSec
       host,
       port: portNum,
       token: req.token,
-      models: models.filter((m) => m && typeof m.model === 'string'),
+      models: cleanModels(models),
     };
     const saved = registry.registerHost(node);
     return res.json({ id: saved.id, nodeId: saved.nodeId });
@@ -161,7 +166,7 @@ function createApp({ store, registry, usageLogger, proxy, middleware, sessionSec
       return res.status(403).json({ error: { message: 'host belongs to another user' } });
     }
     const models = (req.body || {}).models;
-    const saved = registry.heartbeat(req.params.id, Array.isArray(models) ? models.filter((m) => m && typeof m.model === 'string') : undefined, req.token);
+    const saved = registry.heartbeat(req.params.id, Array.isArray(models) ? cleanModels(models) : undefined, req.token);
     if (!saved) return res.status(404).json({ error: { message: 'unknown host' } });
     return res.json({ status: 'ok' });
   });
@@ -195,9 +200,16 @@ function createApp({ store, registry, usageLogger, proxy, middleware, sessionSec
   app.post('/v1/messages', middleware.requireBearer, asyncHandler(proxy.handleMessages));
   app.post('/v1/chat/completions', middleware.requireBearer, asyncHandler(proxy.handleChatCompletions));
 
+  // Media generation (OpenAI-shaped endpoints). The host's response is
+  // passed through: JSON for images/video, raw bytes for speech.
+  app.post('/v1/images/generations', middleware.requireBearer, asyncHandler(proxy.handleImageGenerations));
+  app.post('/v1/audio/speech', middleware.requireBearer, asyncHandler(proxy.handleAudioSpeech));
+  app.post('/v1/videos/generations', middleware.requireBearer, asyncHandler(proxy.handleVideoGenerations));
+
   // Dashboard chat/test tab: the same OpenAI-compatible proxy, but
   // authenticated by the session cookie instead of a bearer token.
   app.post('/api/chat', middleware.requireSession, asyncHandler(proxy.handleChatCompletions));
+  app.post('/api/generate/:modality', middleware.requireSession, asyncHandler(proxy.handleGeneration));
 
   // ---- Dashboard (static) ------------------------------------------------
 

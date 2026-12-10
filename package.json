@@ -9,7 +9,10 @@
   "scripts": {
     "server": "node packages/server/src/index.js",
     "client": "node packages/client/src/index.js",
-    "clear:server": "node packages/server/src/clear.js"
+    "clear:server": "node packages/server/src/clear.js",
+    "test": "node test/unit.js && node test/media.js",
+    "test:unit": "node test/unit.js",
+    "test:media": "node test/media.js"
   },
   "engines": {
     "node": ">=18"

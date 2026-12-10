@@ -15,7 +15,12 @@ function main() {
   const store = createDataStore(config.dataDir, { heartbeatTTL: config.heartbeatTTL });
   const registry = new Registry(store);
   const usageLogger = new UsageLogger(store);
-  const proxy = createProxy({ registry, usageLogger, proxyTimeoutMs: config.proxyTimeoutMs });
+  const proxy = createProxy({
+    registry,
+    usageLogger,
+    proxyTimeoutMs: config.proxyTimeoutMs,
+    mediaTimeoutMs: config.mediaTimeoutMs,
+  });
   const middleware = buildMiddleware(store, config.sessionSecret);
 
   const { app } = createApp({ store, registry, usageLogger, proxy, middleware, sessionSecret: config.sessionSecret, signupKey: config.signupKey });

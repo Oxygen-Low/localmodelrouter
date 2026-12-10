@@ -10,7 +10,8 @@ const DEFAULT_OLLAMA_URL = 'http://localhost:11434';
 // Backend types a host can advertise.
 const BACKEND_OLLAMA = 'ollama';
 const BACKEND_UNSLOTH = 'unsloth';
-const BACKENDS = [BACKEND_OLLAMA, BACKEND_UNSLOTH];
+const BACKEND_OPENAI = 'openai';
+const BACKENDS = [BACKEND_OLLAMA, BACKEND_UNSLOTH, BACKEND_OPENAI];
 
 // Host contract endpoint (server -> host) and auth header name.
 const HOST_BACKEND_PATH = '/lmr/host';
@@ -44,6 +45,7 @@ module.exports = {
   DEFAULT_OLLAMA_URL,
   BACKEND_OLLAMA,
   BACKEND_UNSLOTH,
+  BACKEND_OPENAI,
   BACKENDS,
   HOST_BACKEND_PATH,
   AUTH_HEADER,
