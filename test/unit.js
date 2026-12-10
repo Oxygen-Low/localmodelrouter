@@ -1006,6 +1006,79 @@ setTimeout(() => process.exit(0), 8000);
     }
   });
 
+  console.log('Remote access store');
+  await test('mints a per-user remote key that is separate from the LAN token', () => {
+    const dir = tmpDir('lmr-remote-key-');
+    try {
+      const store = createDataStore(dir);
+      const created = store.createUser({ username: 'alice' });
+      const minted = store.mintRemoteKey('alice');
+      assert.ok(minted.token.startsWith('lmr_remote_'));
+      assert.strictEqual(store.getUserByRemoteKey(minted.token).username, 'alice');
+      // The LAN token must not authenticate remote access.
+      assert.strictEqual(store.getUserByRemoteKey(created.token), null);
+      assert.strictEqual(store.getUserByRemoteKey('nope'), null);
+      assert.strictEqual(store.getUserByRemoteKey(''), null);
+    } finally {
+      rmrf(dir);
+    }
+  });
+
+  await test('remote keys and model lists survive a reload', () => {
+    const dir = tmpDir('lmr-remote-persist-');
+    try {
+      const store = createDataStore(dir);
+      store.createUser({ username: 'bob' });
+      const minted = store.mintRemoteKey('bob');
+      store.setRemoteModels('bob', ['llama3', 'qwen2.5']);
+      const reopened = createDataStore(dir);
+      assert.strictEqual(reopened.getUserByRemoteKey(minted.token).username, 'bob');
+      assert.deepStrictEqual(reopened.getRemoteModels('bob'), ['llama3', 'qwen2.5']);
+    } finally {
+      rmrf(dir);
+    }
+  });
+
+  await test('revoking a remote key stops authentication and keeps models', () => {
+    const dir = tmpDir('lmr-remote-revoke-');
+    try {
+      const store = createDataStore(dir);
+      store.createUser({ username: 'carol' });
+      const minted = store.mintRemoteKey('carol');
+      store.setRemoteModels('carol', ['m1']);
+      store.revokeRemoteKey('carol');
+      assert.strictEqual(store.getUserByRemoteKey(minted.token), null);
+      assert.deepStrictEqual(store.getRemoteModels('carol'), ['m1']);
+      const again = store.mintRemoteKey('carol');
+      assert.strictEqual(store.getUserByRemoteKey(again.token).username, 'carol');
+    } finally {
+      rmrf(dir);
+    }
+  });
+
+  console.log('Null usage logger');
+  await test('NullUsageLogger accepts the full logger API and records nothing', () => {
+    const { NullUsageLogger } = require('../packages/server/src/usage/logger');
+    const logger = new NullUsageLogger();
+    const id = logger.begin({ username: 'x', model: 'm', host: 'h', format: 'openai' });
+    assert.strictEqual(id, null);
+    logger.end(id);
+    assert.strictEqual(logger.log({ username: 'x', model: 'm' }), null);
+    assert.deepStrictEqual(logger.list(), []);
+    assert.deepStrictEqual(logger.listActive(), []);
+  });
+
+  console.log('Remote model allow-list');
+  await test('cleanRemoteModels keeps sane ids, drops junk, and dedupes', () => {
+    const { cleanRemoteModels } = require('../packages/server/src/remote/access');
+    assert.deepStrictEqual(
+      cleanRemoteModels([' llama3 ', 'llama3', '', null, 42, 'x'.repeat(500), 'qwen2.5']),
+      ['llama3', 'qwen2.5']
+    );
+    assert.deepStrictEqual(cleanRemoteModels('nope'), []);
+    assert.deepStrictEqual(cleanRemoteModels(undefined), []);
+  });
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed > 0 ? 1 : 0);
 }

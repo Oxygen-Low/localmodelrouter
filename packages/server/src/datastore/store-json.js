@@ -26,6 +26,7 @@ class JSONStore {
 
     this.users = {}; // username -> user
     this.tokenIndex = new Map(); // tokenHash -> username
+    this.remoteTokenIndex = new Map(); // remoteKeyHash -> username
     this.hosts = {}; // nodeId -> host
     this.usage = []; // in-memory ring of usage entries
     this.usageRingSize = USAGE_LOG_LIMIT;
@@ -49,9 +50,11 @@ class JSONStore {
     this.userTotals = this._readJSON(this.userTotalsFile, {});
     this.usage = [];
     this.tokenIndex = new Map();
+    this.remoteTokenIndex = new Map();
 
     for (const user of Object.values(this.users)) {
       if (user.tokenHash) this.tokenIndex.set(user.tokenHash, user.username);
+      if (user.remoteKeyHash) this.remoteTokenIndex.set(user.remoteKeyHash, user.username);
     }
 
     // Load prior usage log if present. Capped to the in-memory ring size so
@@ -172,6 +175,55 @@ class JSONStore {
     this.tokenIndex.set(user.tokenHash, user.username);
     this._persist();
     return { username, token };
+  }
+
+  // ---- remote access keys ------------------------------------------------
+
+  /**
+   * Mint a fresh remote-access key for a user. Remote keys are deliberately
+   * separate from the LAN API token: they are the only credential accepted
+   * through the Cloudflare tunnel, so revoking one never locks the user out of
+   * their LAN tooling (and a leaked LAN token never opens the tunnel).
+   */
+  mintRemoteKey(username) {
+    const user = this.users[username];
+    if (!user) return null;
+    const token = `lmr_remote_${crypto.randomBytes(24).toString('base64url')}`;
+    if (user.remoteKeyHash) this.remoteTokenIndex.delete(user.remoteKeyHash);
+    user.remoteKeyHash = this._hashToken(token);
+    this.remoteTokenIndex.set(user.remoteKeyHash, username);
+    this._persist();
+    return { username, token };
+  }
+
+  revokeRemoteKey(username) {
+    const user = this.users[username];
+    if (!user) return false;
+    if (user.remoteKeyHash) this.remoteTokenIndex.delete(user.remoteKeyHash);
+    delete user.remoteKeyHash;
+    this._persist();
+    return true;
+  }
+
+  getUserByRemoteKey(token) {
+    if (!token) return null;
+    const username = this.remoteTokenIndex.get(this._hashToken(token));
+    return username ? this.users[username] : null;
+  }
+
+  /** Model ids this user has allowed for remote access. */
+  getRemoteModels(username) {
+    const user = this.users[username];
+    if (!user || !Array.isArray(user.remoteModels)) return [];
+    return user.remoteModels.slice();
+  }
+
+  setRemoteModels(username, models) {
+    const user = this.users[username];
+    if (!user) return null;
+    user.remoteModels = Array.isArray(models) ? models.slice() : [];
+    this._persist();
+    return user.remoteModels.slice();
   }
 
   _mintToken() {
@@ -339,6 +391,7 @@ class JSONStore {
         return {
           username: user.username,
           createdAt: user.createdAt || null,
+          hasRemoteKey: !!user.remoteKeyHash,
           requests: totals.requests || 0,
           inputTokens: totals.inputTokens || 0,
           outputTokens: totals.outputTokens || 0,

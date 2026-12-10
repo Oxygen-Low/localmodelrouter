@@ -89,4 +89,29 @@ class UsageLogger {
   }
 }
 
-module.exports = { UsageLogger };
+/**
+ * Drop-in stand-in for UsageLogger used by the remote (tunnel) proxy. Remote
+ * traffic must never appear in the "who used what" log, in the active-request
+ * list, or in lifetime per-user totals, so every method is a no-op.
+ */
+class NullUsageLogger {
+  begin() {
+    return null;
+  }
+
+  end() {}
+
+  log() {
+    return null;
+  }
+
+  list() {
+    return [];
+  }
+
+  listActive() {
+    return [];
+  }
+}
+
+module.exports = { UsageLogger, NullUsageLogger };
