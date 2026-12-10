@@ -110,7 +110,7 @@ function createApp({ config, saveConfig, serverClient, modelMap, registrySync, a
 
     saveConfig(next);
 
-    // Kick off registration + heartbeat loop (guarded — never crash the client).
+    // Kick off registration + heartbeat loop (guarded so it never crashes the client).
     try {
       await registrySync.register();
       registrySync.start();

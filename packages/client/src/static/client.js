@@ -94,7 +94,7 @@ function fillForm(status) {
   els.serverIp.value = status.serverIp || '';
   els.serverPort.value = status.serverPort || '';
   els.apiKey.value = '';
-  els.apiKey.placeholder = status.hasApiKey ? 'token saved — leave blank to keep' : 'lmr_…';
+  els.apiKey.placeholder = status.hasApiKey ? 'token saved; leave blank to keep' : 'lmr_…';
   if (!status.hasApiKey) {
     // Restore a token remembered by this browser if the node config lost it.
     const saved = savedLogin();
@@ -110,11 +110,11 @@ function fillForm(status) {
 
   els.unslothUrl.value = status.unslothUrl || '';
   els.unslothKey.value = '';
-  els.unslothKey.placeholder = status.hasUnslothApiKey ? 'key saved — leave blank to keep' : 'sk-unsloth-…';
+  els.unslothKey.placeholder = status.hasUnslothApiKey ? 'key saved; leave blank to keep' : 'sk-unsloth-…';
   els.openaiKey.value = '';
   els.openaiKey.placeholder = status.hasOpenaiApiKey
-    ? 'key saved — leave blank to keep'
-    : 'optional — for media servers';
+    ? 'key saved; leave blank to keep'
+    : 'optional, for media servers';
 
   const url = serverUrl(status);
   els.share.classList.toggle('hidden', !url);
@@ -232,8 +232,8 @@ els.unslothSave.addEventListener('click', async () => {
     els.unslothKey.value = '';
     els.openaiKey.value = '';
     const status = await api('/api/config/status');
-    els.unslothKey.placeholder = status.hasUnslothApiKey ? 'key saved — leave blank to keep' : 'sk-unsloth-…';
-    els.openaiKey.placeholder = status.hasOpenaiApiKey ? 'key saved — leave blank to keep' : 'optional — for media servers';
+    els.unslothKey.placeholder = status.hasUnslothApiKey ? 'key saved; leave blank to keep' : 'sk-unsloth-…';
+    els.openaiKey.placeholder = status.hasOpenaiApiKey ? 'key saved; leave blank to keep' : 'optional, for media servers';
     await refreshDetected();
   } catch (err) {
     alert(err.message);

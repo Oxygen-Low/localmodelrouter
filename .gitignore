@@ -1,18 +1,18 @@
 # Dependencies
 node_modules/
 
-# Server data (users, hosts, usage logs) — machine-specific, never commit
+# Server data (users, hosts, usage logs): machine-specific, never commit
 packages/server/data/
 
 # Secrets (session signing key, signup gate) if a data dir lives in the repo
 signup-key
 session-secret
 
-# Client local config (server IP, token) — machine-specific
+# Client local config (server IP, token): machine-specific
 *.local.json
 !*.example.local.json
 
-# Auto-update state (shared lock + audit log) — machine-specific, never commit
+# Auto-update state (shared lock + audit log): machine-specific, never commit
 .localmodelrouter/
 
 # OS / editor noise

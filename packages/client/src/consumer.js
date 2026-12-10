@@ -3,7 +3,7 @@
 /**
  * Consumer endpoints: local tools/apps point at the client's /v1/* and this
  * forwards them to the router server, streaming the response straight back.
- * No conversion happens on the client — the server does it.
+ * The client does no conversion; the server does it.
  */
 
 const HOP_BY_HOP = new Set([

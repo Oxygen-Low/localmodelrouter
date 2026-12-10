@@ -15,7 +15,7 @@ const { classifyUsage } = require('../usage/classify');
 
 /**
  * Build the /v1/* proxy handlers bound to the registry, usage logger, and
- * config. The server only routes and converts — it never generates.
+ * config. The server only routes and converts; it never generates.
  */
 function createProxy({ registry, usageLogger, proxyTimeoutMs, mediaTimeoutMs }) {
   const chatOpenAI = createHandler({ format: 'openai', registry, usageLogger, proxyTimeoutMs });

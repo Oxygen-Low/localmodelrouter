@@ -75,7 +75,7 @@ function main() {
     if (cfg.serverIp) {
       console.log(`[client] server: http://${cfg.serverIp}${cfg.serverPort ? ':' + cfg.serverPort : ''}`);
     } else {
-      console.log(`[client] no server configured — open http://localhost:${port} to connect.`);
+      console.log(`[client] no server configured; open http://localhost:${port} to connect.`);
     }
 
     // Reconnect using saved credentials. Previously registration/heartbeat only

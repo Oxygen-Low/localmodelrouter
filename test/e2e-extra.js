@@ -19,7 +19,7 @@ function assert(name, cond, extra) {
     console.log(`  ✓ ${name}`);
   } else {
     failed++;
-    console.error(`  ✗ ${name}${extra ? ` — ${extra}` : ''}`);
+    console.error(`  ✗ ${name}${extra ? ` (${extra})` : ''}`);
   }
 }
 

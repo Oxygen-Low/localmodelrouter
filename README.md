@@ -5,16 +5,16 @@ router, and access them over the LAN from any participating machine. One process
 acts as the **server** (the router hub); every other process is a **client** that
 can both **host** models it owns and **consume** the pooled models.
 
-- 🌐 **Router server** — lists every available model and which machine hosts it.
-- 🖥️ **Client** — discovers local models (Ollama / Unsloth), decides which to share,
+- 🌐 **Router server**: lists every available model and which machine hosts it.
+- 🖥️ **Client**: discovers local models (Ollama / Unsloth), decides which to share,
   and talks to the pool through an Anthropic- and OpenAI-compatible port.
-- 🔐 **Auth** — sign up for a single API token; the same token authenticates the
+- 🔐 **Auth**: sign up for a single API token; the same token authenticates the
   dashboard, host registration, and model access, and is logged per request so you
   can see who used what.
-- 📊 **Usage logging** — every generation is recorded (who, which model, which host,
+- 📊 **Usage logging**: every generation is recorded (who, which model, which host,
   token counts, status) plus a guess at what it was used for: a known coding agent
   (Claude Code, Cline, Opencode, …), generic agentic tool use, or plain chat.
-- 🎨 **Image, audio, and video** — models are pooled by modality; the router exposes
+- 🎨 **Image, audio, and video**: models are pooled by modality; the router exposes
   OpenAI-style generation endpoints and streams the host's response back unchanged.
 
 ## Requirements
@@ -34,10 +34,10 @@ This installs the npm workspaces under `packages/` (`shared`, `server`, `client`
 Two independent processes. Open two terminals.
 
 ```bash
-# Terminal 1 — the router server (lists models + hosts, proxies generation)
+# Terminal 1: the router server (lists models + hosts, proxies generation)
 npm run server          # listens on :8080 (override with PORT)
 
-# Terminal 2 — a client node (hosts + consumes)
+# Terminal 2: a client node (hosts + consumes)
 npm run client          # listens on :8090
 ```
 
@@ -122,7 +122,7 @@ router.
 - `POST /api/login` → exchange the token for a session (dashboard cookie).
 - The token is sent as `Authorization: Bearer <token>` for model access and for host
   registration. Every access is logged with the token's owner, the model, the host,
-  token counts, and a usage guess (which coding agent, agentic tool use, or chat) —
+  token counts, and a usage guess (which coding agent, agentic tool use, or chat),
   viewable in the dashboard's usage view.
 - `POST /api/token/reset` → mint a new token if the old one was lost.
 
@@ -158,8 +158,8 @@ is a media model.
 ## Resetting the server
 
 `npm run clear:server` factory-resets the router. It deletes the whole data
-directory (`LMR_DATA_DIR`, default `~/.localmodelrouter/data`) — accounts,
-registered hosts, usage logs, the session secret, and the signup key — plus the
+directory (`LMR_DATA_DIR`, default `~/.localmodelrouter/data`), which holds accounts,
+registered hosts, usage logs, the session secret, and the signup key, plus the
 auto-update log/state in `.localmodelrouter/`. The next `npm run server`
 starts fresh and prints a new signup key.
 

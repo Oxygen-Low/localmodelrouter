@@ -5,7 +5,7 @@ const crypto = require('crypto');
 /**
  * Thin wrapper around the store's usage records. Every model access is logged
  * once (on completion or error) with the consuming user, model, host, format,
- * token counts, and timing — this is the "who used what" audit trail.
+ * token counts, and timing. This is the "who used what" audit trail.
  *
  * While a request is in flight (the model is generating) it is additionally
  * tracked in an in-memory set so the dashboard can show "active requests" with

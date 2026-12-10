@@ -179,7 +179,7 @@ els.logoutBtn.addEventListener('click', async () => {
 });
 
 function fmtTime(iso) {
-  if (!iso) return '—';
+  if (!iso) return 'n/a';
   const d = new Date(iso);
   return d.toLocaleTimeString();
 }
@@ -242,14 +242,14 @@ function renderUsage(logs, active = []) {
   for (const log of logs) {
     const tr = document.createElement('tr');
     tr.innerHTML = `<td>${fmtTime(log.timestamp)}</td>
-      <td>${escapeHtml(log.username || '—')}</td>
-      <td><span class="tag">${escapeHtml(log.model || '—')}</span></td>
-      <td>${escapeHtml(log.host || '—')}</td>
-      <td>${escapeAttr(log.format || '—')}</td>
-      <td>${escapeHtml(log.usage || '—')}</td>
-      <td>${log.input_tokens ?? '—'}</td>
-      <td>${log.size ?? '—'}</td>
-      <td>${escapeHtml(log.status ?? '—')}</td>`;
+      <td>${escapeHtml(log.username || 'n/a')}</td>
+      <td><span class="tag">${escapeHtml(log.model || 'n/a')}</span></td>
+      <td>${escapeHtml(log.host || 'n/a')}</td>
+      <td>${escapeAttr(log.format || 'n/a')}</td>
+      <td>${escapeHtml(log.usage || 'n/a')}</td>
+      <td>${log.input_tokens ?? 'n/a'}</td>
+      <td>${log.size ?? 'n/a'}</td>
+      <td>${escapeHtml(log.status ?? 'n/a')}</td>`;
     els.usageBody.appendChild(tr);
   }
 }
@@ -268,13 +268,13 @@ function activeRow(req) {
   const tr = document.createElement('tr');
   tr.className = 'active-request';
   tr.innerHTML = `<td>${fmtTime(req.startedAt)}</td>
-    <td>${escapeHtml(req.username || '—')}</td>
-    <td><span class="tag">${escapeHtml(req.model || '—')}</span></td>
-    <td>${escapeHtml(req.host || '—')}</td>
-    <td>${escapeAttr(req.format || '—')}</td>
-    <td>${escapeHtml(req.usage || '—')}</td>
-    <td>—</td>
-    <td>—</td>
+    <td>${escapeHtml(req.username || 'n/a')}</td>
+    <td><span class="tag">${escapeHtml(req.model || 'n/a')}</span></td>
+    <td>${escapeHtml(req.host || 'n/a')}</td>
+    <td>${escapeAttr(req.format || 'n/a')}</td>
+    <td>${escapeHtml(req.usage || 'n/a')}</td>
+    <td>n/a</td>
+    <td>n/a</td>
     <td class="active-status">${escapeHtml(activeStatusLabel(req))}${spinnerHtml()}</td>`;
   return tr;
 }

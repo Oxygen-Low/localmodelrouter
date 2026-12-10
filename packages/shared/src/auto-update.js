@@ -6,12 +6,12 @@
 // intervalMs it runs `git fetch` and compares local HEAD against the remote
 // branch. When the remote has advanced past the local HEAD the process closes
 // itself, pulls the update, runs `npm install`, and restarts a fresh copy of
-// itself — in the same terminal when it was started from one, detached in the
+// itself when it was started from one terminal, and detached in the
 // background otherwise. On Windows the previous process stays alive as a thin
 // supervisor of the restarted copy in a terminal, because a non-detached child
 // would otherwise be killed when its parent exits.
 //
-// Safety rules (these matter — an earlier version could restart itself
+// Safety rules (these matter; an earlier version could restart itself
 // forever and open a new console window on every pass):
 //   * an update is only applied from a clean working tree,
 //   * only fast-forward pulls are allowed (never create merge commits),
@@ -71,7 +71,7 @@ function log(msg) {
 
 /**
  * Walk up from startDir looking for the directory that contains both `.git`
- * and `package.json` — the workspace root where `git`/`npm` commands must run.
+ * and `package.json`, the workspace root where `git`/`npm` commands must run.
  */
 function findRepoRoot(startDir) {
   let dir = startDir;
@@ -116,7 +116,7 @@ function detectBranch(repoRoot) {
     const b = git(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: repoRoot });
     if (b && b !== 'HEAD') return b;
   } catch {
-    // detached HEAD or not a repo — fall through to default
+    // detached HEAD or not a repo; fall through to default
   }
   return DEFAULT_BRANCH;
 }
