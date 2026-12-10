@@ -41,6 +41,11 @@ const els = {
 let sessionToken = null; // server session cookie is sent automatically by fetch
 let signedIn = false;
 
+// Logs fetched on the 5s refresh and active requests fetched on the faster
+// poll are kept here so each can re-render the other without re-fetching.
+let lastLogs = [];
+let lastActive = [];
+
 async function api(path, options = {}) {
   const res = await fetch(path, {
     headers: { 'Content-Type': 'application/json' },
@@ -223,12 +228,17 @@ function renderHosts(hosts) {
   }
 }
 
-function renderUsage(logs) {
-  els.usageBody.innerHTML = '';
-  if (logs.length === 0) {
+function renderUsage(logs, active = []) {
+  lastLogs = logs;
+  lastActive = active;
+  if (active.length === 0 && logs.length === 0) {
     els.usageBody.innerHTML = `<tr><td colspan="9" class="muted">No usage recorded yet.</td></tr>`;
     return;
   }
+  els.usageBody.innerHTML = '';
+  // Active (in-flight) requests go first: usage appears newest-at-top, and a
+  // request being generated right now is the newest thing on the board.
+  for (const req of active) els.usageBody.appendChild(activeRow(req));
   for (const log of logs) {
     const tr = document.createElement('tr');
     tr.innerHTML = `<td>${fmtTime(log.timestamp)}</td>
@@ -242,6 +252,35 @@ function renderUsage(logs) {
       <td>${escapeHtml(log.status ?? '—')}</td>`;
     els.usageBody.appendChild(tr);
   }
+}
+
+// Status label for an in-flight request: media says "generating…", a streamed
+// chat says "streaming…", a non-streaming chat says "generating…".
+function activeStatusLabel(req) {
+  const media = req.format === 'image' || req.format === 'audio' || req.format === 'video';
+  if (media) return 'generating…';
+  return req.stream ? 'streaming…' : 'generating…';
+}
+
+// One in-flight row. The spinner sits to the right of the status text, inside
+// the Status cell, and spins (via CSS) until the next poll drops the row.
+function activeRow(req) {
+  const tr = document.createElement('tr');
+  tr.className = 'active-request';
+  tr.innerHTML = `<td>${fmtTime(req.startedAt)}</td>
+    <td>${escapeHtml(req.username || '—')}</td>
+    <td><span class="tag">${escapeHtml(req.model || '—')}</span></td>
+    <td>${escapeHtml(req.host || '—')}</td>
+    <td>${escapeAttr(req.format || '—')}</td>
+    <td>${escapeHtml(req.usage || '—')}</td>
+    <td>—</td>
+    <td>—</td>
+    <td class="active-status">${escapeHtml(activeStatusLabel(req))}${spinnerHtml()}</td>`;
+  return tr;
+}
+
+function spinnerHtml() {
+  return `<span class="spinner" aria-label="generating"></span>`;
 }
 
 // ---- Dashboard view tabs -------------------------------------------------
@@ -666,7 +705,7 @@ async function refresh() {
     const hosts = hostsRes.hosts || [];
     renderModels(hosts);
     renderHosts(hosts);
-    renderUsage(usageRes.logs || []);
+    renderUsage(usageRes.logs || [], lastActive);
     renderChatModels(hosts);
 
     const online = hosts.filter((h) => h.status === 'online').length;
@@ -682,6 +721,20 @@ async function refresh() {
 }
 
 setInterval(refresh, 5000);
+
+// Active requests change faster than the rest of the board, so poll them more
+// frequently. Re-renders using the last-known logs (fetched by refresh()).
+async function refreshActive() {
+  if (!signedIn) return;
+  try {
+    const res = await api('/api/usage/active');
+    lastActive = res.active || [];
+    renderUsage(lastLogs, lastActive);
+  } catch (err) {
+    console.error(err);
+  }
+}
+setInterval(refreshActive, 1500);
 
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
