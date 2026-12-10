@@ -8,6 +8,7 @@ const { createConsumer } = require('./consumer');
 const { createApp } = require('./app');
 const { probeUnsloth, testUnslothUrl } = require('./autodetect/unsloth');
 const { detectOllama } = require('./autodetect/ollama');
+const { probeCustomBackends, testCustomUrl } = require('./autodetect/custom');
 const path = require('path');
 const { REACHABILITY_INTERVAL_MS, DEFAULT_CLIENT_PORT, createAutoUpdater, normalizeModality } = require('@lmr/shared');
 
@@ -36,6 +37,8 @@ function main() {
     detected: [],
     ollama: detectOllama,
     unsloth: (cfg) => probeUnsloth({ url: cfg.unslothUrl, apiKey: cfg.unslothApiKey }),
+    custom: (backends) => probeCustomBackends(backends),
+    testCustomUrl,
     testUnslothUrl,
   };
 

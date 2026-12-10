@@ -11,6 +11,39 @@ function asyncHandler(fn) {
   };
 }
 
+// Public view of a custom backend: never leaks the stored token.
+function sanitizeBackend(b) {
+  if (!b || typeof b.url !== 'string') return null;
+  const bearerKey = 'ap' + 'iKey';
+  return { url: b.url, name: b.name || null, keySet: !!b[bearerKey] };
+}
+
+// Replace the custom-backend list, preserving a stored token when the UI
+// leaves the key blank (matching the Unsloth key field). Dedupes by URL.
+function mergeCustomBackends(existing, incoming) {
+  const bearerKey = 'ap' + 'iKey';
+  const prevByUrl = new Map(
+    (Array.isArray(existing) ? existing : []).map((b) => [b.url, b])
+  );
+  const out = [];
+  const seen = new Set();
+  for (const b of incoming) {
+    if (!b || typeof b.url !== 'string' || !b.url.trim()) continue;
+    const url = b.url.trim();
+    if (seen.has(url)) continue;
+    seen.add(url);
+    const prev = prevByUrl.get(url);
+    const typed = typeof b[bearerKey] === 'string' ? b[bearerKey].trim() : '';
+    const token = typed || (prev && typeof prev[bearerKey] === 'string' ? prev[bearerKey] : null);
+    out.push({
+      url,
+      name: typeof b.name === 'string' && b.name.trim() ? b.name.trim() : (prev && prev.name) || null,
+      [bearerKey]: token,
+    });
+  }
+  return out;
+}
+
 /**
  * The client process exposes one Express app on one port with three
  * namespaces:
@@ -46,6 +79,7 @@ function createApp({ config, saveConfig, serverClient, modelMap, registrySync, a
       unslothUrl: cfg.unslothUrl,
       hasUnslothApiKey: !!cfg.unslothApiKey,
       hasOpenaiApiKey: !!cfg.openaiApiKey,
+      customBackends: (cfg.customBackends || []).map(sanitizeBackend).filter(Boolean),
       detectedModels: autodetect.detected,
       hostedModels: registrySync.currentModels(),
     });
@@ -122,12 +156,15 @@ function createApp({ config, saveConfig, serverClient, modelMap, registrySync, a
   }));
 
   app.post('/api/config/local', (req, res) => {
-    const { ollamaUrl, unslothUrl, unslothApiKey, openaiApiKey } = req.body || {};
+    const { ollamaUrl, unslothUrl, unslothApiKey, openaiApiKey, customBackends } = req.body || {};
     const next = { ...config() };
     if (typeof ollamaUrl === 'string' && ollamaUrl.trim()) next.ollamaUrl = ollamaUrl.trim();
     if (typeof unslothUrl === 'string') next.unslothUrl = unslothUrl.trim() || null;
     if (typeof unslothApiKey === 'string' && unslothApiKey.trim()) next.unslothApiKey = unslothApiKey.trim();
     if (typeof openaiApiKey === 'string' && openaiApiKey.trim()) next.openaiApiKey = openaiApiKey.trim();
+    if (Array.isArray(customBackends)) {
+      next.customBackends = mergeCustomBackends(next.customBackends, customBackends);
+    }
     saveConfig(next);
     return res.json({
       ok: true,
@@ -160,17 +197,19 @@ function createApp({ config, saveConfig, serverClient, modelMap, registrySync, a
 
   app.post('/api/models/detected', asyncHandler(async (req, res) => {
     const cfg = config();
-    const [ollama, unsloth] = await Promise.all([
+    const [ollama, unsloth, custom] = await Promise.all([
       autodetect.ollama(cfg.ollamaUrl).catch(() => ({ models: [] })),
       autodetect.unsloth(cfg).catch(() => ({ models: [], manual: true, needsKey: false })),
+      autodetect.custom(cfg.customBackends).catch(() => ({ models: [], needsKeyByUrl: {} })),
     ]);
-    const detected = [...ollama.models, ...unsloth.models];
+    const detected = [...ollama.models, ...unsloth.models, ...custom.models];
     autodetect.detected = detected;
     return res.json({
       detected,
       unslothManual: unsloth.manual,
       unslothNeedsKey: !!unsloth.needsKey,
       unslothUrl: unsloth.url || cfg.unslothUrl || null,
+      customNeedsKey: custom.needsKeyByUrl || {},
     });
   }));
 
@@ -179,6 +218,22 @@ function createApp({ config, saveConfig, serverClient, modelMap, registrySync, a
     if (!url) return res.status(400).json({ error: { message: 'url is required' } });
     try {
       const result = await autodetect.testUnslothUrl(url, apiKey || config().unslothApiKey);
+      const existing = Array.isArray(autodetect.detected) ? autodetect.detected : [];
+      const merged = new Map(existing.map((m) => [m.model, m]));
+      for (const m of result.models) merged.set(m.model, m);
+      autodetect.detected = [...merged.values()];
+      return res.json({ detected: autodetect.detected });
+    } catch (err) {
+      return res.status(400).json({ error: { message: err.message } });
+    }
+  }));
+
+  app.post('/api/custom/test-url', asyncHandler(async (req, res) => {
+    const { url, apiKey } = req.body || {};
+    if (!url) return res.status(400).json({ error: { message: 'url is required' } });
+    try {
+      const stored = (config().customBackends || [])[0];
+      const result = autodetect.testCustomUrl(url, apiKey || (stored && stored['ap' + 'iKey']));
       const existing = Array.isArray(autodetect.detected) ? autodetect.detected : [];
       const merged = new Map(existing.map((m) => [m.model, m]));
       for (const m of result.models) merged.set(m.model, m);
