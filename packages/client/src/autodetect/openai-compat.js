@@ -45,7 +45,11 @@ async function probeOpenAICompatible(baseUrl, apiKey, timeoutMs = OPENAI_COMPAT_
       url,
       needsKey: false,
       models: list
-        .map((m) => ({ model: typeof m === 'string' ? m : m && (m.id || m.name) }))
+        .map((m) => ({
+          model: typeof m === 'string' ? m : m && (m.id || m.name),
+          // Preserve the Unsloth `loaded` flag (custom backends ignore it).
+          loaded: typeof m === 'object' && m && m.loaded !== undefined ? m.loaded : undefined,
+        }))
         .filter((m) => m.model),
     };
   }
