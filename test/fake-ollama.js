@@ -17,9 +17,16 @@ app.post('/api/chat', (req, res) => {
   const text = typeof last.content === 'string' ? last.content : 'hi';
   res.setHeader('Content-Type', 'application/x-ndjson');
   const chunks = text.split(' ');
+  // Reasoning arrives before the answer, like a real thinking model.
+  const thinking = ['Let me ', 'think about that. '];
+  let t = 0;
   let i = 0;
   const tick = () => {
-    if (i < chunks.length) {
+    if (t < thinking.length) {
+      res.write(JSON.stringify({ message: { role: 'assistant', thinking: thinking[t] }, done: false }) + '\n');
+      t++;
+      setTimeout(tick, 10);
+    } else if (i < chunks.length) {
       res.write(JSON.stringify({ message: { role: 'assistant', content: chunks[i] + ' ' }, done: false }) + '\n');
       i++;
       setTimeout(tick, 10);

@@ -141,6 +141,12 @@ async function forwardOllama(target, body, res) {
 
     const emitMessage = (message) => {
       const delta = {};
+      // Ollama splits reasoning models' output into `thinking` + `content`.
+      // The router speaks OpenAI, whose convention for this is
+      // `reasoning_content`, so map it here instead of merging it into content.
+      if (typeof message.thinking === 'string' && message.thinking.length) {
+        delta.reasoning_content = message.thinking;
+      }
       if (typeof message.content === 'string' && message.content.length) delta.content = message.content;
       if (Array.isArray(message.tool_calls) && message.tool_calls.length) {
         delta.tool_calls = message.tool_calls.map((tc) => {

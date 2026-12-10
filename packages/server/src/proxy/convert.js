@@ -67,6 +67,8 @@ function mapAnthropicMessage(m) {
   }
 
   if (m.role === 'assistant') {
+    // thinking blocks are display-only: extractText ignores them, so prior
+    // reasoning is not fed back to the model as conversation context.
     const text = extractText(m.content);
     const toolCalls = extractToolCalls(m.content);
     const msg = { role: 'assistant', content: text || (toolCalls.length ? null : '') };
@@ -195,6 +197,14 @@ function openAIResponseToAnthropic(openAI = {}) {
   const choice = (openAI.choices && openAI.choices[0]) || {};
   const msg = choice.message || {};
   const content = [];
+  // Reasoning models expose their chain of thought as `reasoning_content`
+  // (some servers use `reasoning`). Anthropic represents it as a thinking
+  // block, which must come before text/tool blocks. No signature is emitted:
+  // this router never validates one, and request conversion drops the block.
+  const reasoning = msg.reasoning_content ?? msg.reasoning;
+  if (typeof reasoning === 'string' && reasoning.length) {
+    content.push({ type: 'thinking', thinking: reasoning });
+  }
   if (typeof msg.content === 'string' && msg.content.length) {
     content.push({ type: 'text', text: msg.content });
   }
@@ -252,6 +262,7 @@ function aggregateOpenAIChunks(chunks, fallbackModel) {
   let created = Math.floor(Date.now() / 1000);
   let role = 'assistant';
   let content = '';
+  let reasoning = '';
   let finishReason = null;
   let usage = { prompt_tokens: 0, completion_tokens: 0 };
   const toolCalls = [];
@@ -272,6 +283,8 @@ function aggregateOpenAIChunks(chunks, fallbackModel) {
     const delta = choice.delta || {};
     if (delta.role) role = delta.role;
     if (typeof delta.content === 'string') content += delta.content;
+    const deltaReasoning = delta.reasoning_content ?? delta.reasoning;
+    if (typeof deltaReasoning === 'string') reasoning += deltaReasoning;
 
     if (Array.isArray(delta.tool_calls)) {
       for (const tc of delta.tool_calls) {
@@ -295,6 +308,7 @@ function aggregateOpenAIChunks(chunks, fallbackModel) {
   }
 
   const message = { role, content: content.length ? content : null };
+  if (reasoning.length) message.reasoning_content = reasoning;
   const calls = toolCalls.filter(Boolean);
   if (calls.length) {
     for (const call of calls) if (!call.id) call.id = randomId('call');
@@ -317,10 +331,10 @@ function aggregateOpenAIChunks(chunks, fallbackModel) {
 
 // ---- OpenAI -> Anthropic (streaming) ------------------------------------
 
-// Build the opening Anthropic events for a streaming response. The text block
-// (index 0) is always opened here; tool_use blocks are opened lazily in
-// openAIChunkToAnthropicEvents only when the first tool_call delta arrives, so
-// tool-less responses never advertise an empty tool_use block.
+// Build the opening Anthropic events for a streaming response. Content blocks
+// (thinking, text, tool_use) are opened lazily by openAIChunkToAnthropicEvents
+// in the order their first delta arrives, so a response never advertises an
+// empty block it did not produce.
 function anthropicStreamOpeners(openAIRequest = {}) {
   const msgId = `msg_${openAIRequest.id || Math.random().toString(36).slice(2)}`;
   return [
@@ -337,32 +351,87 @@ function anthropicStreamOpeners(openAIRequest = {}) {
         usage: { input_tokens: 0, output_tokens: 0 },
       },
     },
-    {
-      type: 'content_block_start',
-      index: 0,
-      content_block: { type: 'text', text: '' },
-    },
   ];
 }
 
+// Per-response streaming state: which Anthropic content blocks are open, keyed
+// by their source ("thinking", "text", "tool:<index>"), and the index each was
+// assigned. Indices must increase across the whole message, so blocks are
+// numbered in the order they first appear.
+function ensureStreamState(state) {
+  if (!state.openBlocks) state.openBlocks = new Map();
+  if (!state.openedIndexes) state.openedIndexes = [];
+  if (state.nextIndex == null) state.nextIndex = 0;
+}
+
+function openStreamBlock(state, key, contentBlock, events) {
+  const index = state.nextIndex++;
+  state.openBlocks.set(key, index);
+  state.openedIndexes.push(index);
+  events.push({ type: 'content_block_start', index, content_block: contentBlock });
+  return index;
+}
+
+function closeStreamBlocks(state) {
+  const events = [];
+  for (const index of [...state.openedIndexes].sort((a, b) => a - b)) {
+    events.push({ type: 'content_block_stop', index });
+  }
+  state.openedIndexes = [];
+  state.openBlocks.clear();
+  return events;
+}
+
+// Terminate an Anthropic stream: stop every open block, then the message
+// delta and the message_stop sentinel. Used both when the host reports a
+// finish_reason and when it just closes the stream.
+function closeAnthropicStream(state, opts = {}) {
+  ensureStreamState(state);
+  const events = closeStreamBlocks(state);
+  events.push({
+    type: 'message_delta',
+    delta: { stop_reason: opts.stopReason || 'end_turn', stop_sequence: null },
+    usage: { output_tokens: opts.outputTokens || 0 },
+  });
+  events.push({ type: 'message_stop' });
+  return events;
+}
+
 // Convert a single OpenAI completion chunk to Anthropic SSE events.
-// `state` persists across chunks for this one response. It tracks which
-// tool_use blocks have been opened and whether the stream was already closed.
+// `state` persists across chunks for this one response; see ensureStreamState.
 //
-// OpenAI streams tool arguments as JSON string fragments; Anthropic expects
-// them as `input_json_delta.partial_json`, with id/name in content_block_start.
+// Reasoning models stream their chain of thought as `reasoning_content`
+// (some servers call it `reasoning`) before the answer; it becomes an
+// Anthropic thinking block. OpenAI streams tool arguments as JSON string
+// fragments; Anthropic expects them as `input_json_delta.partial_json`, with
+// id/name in content_block_start.
 function openAIChunkToAnthropicEvents(chunk, state = {}) {
-  if (!state.openedTools) state.openedTools = new Set();
+  ensureStreamState(state);
   const choices = chunk && chunk.choices;
   const choice = Array.isArray(choices) ? choices[0] : null;
   if (!choice || state.finished) return [];
   const delta = choice.delta || {};
   const events = [];
 
-  if (typeof delta.content === 'string' && delta.content.length > 0) {
+  const reasoning = delta.reasoning_content ?? delta.reasoning;
+  if (typeof reasoning === 'string' && reasoning.length > 0) {
+    if (!state.openBlocks.has('thinking')) {
+      openStreamBlock(state, 'thinking', { type: 'thinking', thinking: '' }, events);
+    }
     events.push({
       type: 'content_block_delta',
-      index: 0,
+      index: state.openBlocks.get('thinking'),
+      delta: { type: 'thinking_delta', thinking: reasoning },
+    });
+  }
+
+  if (typeof delta.content === 'string' && delta.content.length > 0) {
+    if (!state.openBlocks.has('text')) {
+      openStreamBlock(state, 'text', { type: 'text', text: '' }, events);
+    }
+    events.push({
+      type: 'content_block_delta',
+      index: state.openBlocks.get('text'),
       delta: { type: 'text_delta', text: delta.content },
     });
   }
@@ -370,24 +439,19 @@ function openAIChunkToAnthropicEvents(chunk, state = {}) {
   if (Array.isArray(delta.tool_calls)) {
     for (const tc of delta.tool_calls) {
       const toolIndex = Number.isInteger(tc.index) ? tc.index : 0;
-      const index = 1 + toolIndex;
-      if (!state.openedTools.has(index)) {
-        events.push({
-          type: 'content_block_start',
-          index,
-          content_block: {
-            type: 'tool_use',
-            id: tc.id || randomId('toolu'),
-            name: (tc.function && tc.function.name) || '',
-            input: {},
-          },
-        });
-        state.openedTools.add(index);
+      const key = `tool:${toolIndex}`;
+      if (!state.openBlocks.has(key)) {
+        openStreamBlock(state, key, {
+          type: 'tool_use',
+          id: tc.id || randomId('toolu'),
+          name: (tc.function && tc.function.name) || '',
+          input: {},
+        }, events);
       }
       if (tc.function && typeof tc.function.arguments === 'string' && tc.function.arguments.length) {
         events.push({
           type: 'content_block_delta',
-          index,
+          index: state.openBlocks.get(key),
           delta: {
             type: 'input_json_delta',
             partial_json: tc.function.arguments,
@@ -399,16 +463,10 @@ function openAIChunkToAnthropicEvents(chunk, state = {}) {
 
   if (choice.finish_reason) {
     state.finished = true;
-    events.push({ type: 'content_block_stop', index: 0 });
-    for (const index of [...state.openedTools].sort((a, b) => a - b)) {
-      events.push({ type: 'content_block_stop', index });
-    }
-    events.push({
-      type: 'message_delta',
-      delta: { stop_reason: mapFinishReason(choice.finish_reason), stop_sequence: null },
-      usage: { output_tokens: (chunk.usage && chunk.usage.completion_tokens) || 0 },
-    });
-    events.push({ type: 'message_stop' });
+    events.push(...closeAnthropicStream(state, {
+      stopReason: mapFinishReason(choice.finish_reason),
+      outputTokens: (chunk.usage && chunk.usage.completion_tokens) || 0,
+    }));
   }
 
   return events;
@@ -443,6 +501,7 @@ module.exports = {
   openAIResponseToAnthropic,
   aggregateOpenAIChunks,
   openAIChunkToAnthropicEvents,
+  closeAnthropicStream,
   anthropicStreamOpeners,
   openAIErrorToAnthropic,
   anthropicErrorToOpenAI,

@@ -228,9 +228,9 @@ async function main() {
     );
     const starts = first.filter((e) => e.type === 'content_block_start');
     assert.strictEqual(starts.length, 2);
-    assert.deepStrictEqual(starts.map((e) => e.index), [1, 2]);
+    assert.deepStrictEqual(starts.map((e) => e.index), [0, 1]);
     const deltas = first.filter((e) => e.type === 'content_block_delta');
-    assert.deepStrictEqual(deltas.map((e) => e.index), [1, 2]);
+    assert.deepStrictEqual(deltas.map((e) => e.index), [0, 1]);
     assert.ok(deltas.every((e) => e.delta.type === 'input_json_delta'));
     assert.strictEqual(deltas[0].delta.partial_json, '{"x"');
 
@@ -259,7 +259,7 @@ async function main() {
     );
     assert.deepStrictEqual(
       final.filter((e) => e.type === 'content_block_stop').map((e) => e.index),
-      [0, 1, 2]
+      [0, 1]
     );
     const messageDelta = final.find((e) => e.type === 'message_delta');
     assert.strictEqual(messageDelta.delta.stop_reason, 'tool_use');
@@ -323,6 +323,80 @@ async function main() {
     assert.strictEqual(call.function.name, 'get_weather');
     assert.strictEqual(call.function.arguments, '{"city":"Paris"}');
     assert.strictEqual(completion.choices[0].finish_reason, 'tool_calls');
+  });
+
+  await test('streams reasoning as a thinking block before the text block', () => {
+    const state = {};
+    const first = convert.openAIChunkToAnthropicEvents(
+      { choices: [{ delta: { reasoning_content: 'hmm ' }, finish_reason: null }] },
+      state
+    );
+    const starts = first.filter((e) => e.type === 'content_block_start');
+    assert.deepStrictEqual(starts, [
+      { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } },
+    ]);
+    assert.deepStrictEqual(first.find((e) => e.type === 'content_block_delta').delta, {
+      type: 'thinking_delta',
+      thinking: 'hmm ',
+    });
+
+    const second = convert.openAIChunkToAnthropicEvents(
+      { choices: [{ delta: { reasoning_content: 'more', content: 'hi' }, finish_reason: null }] },
+      state
+    );
+    const textStart = second.filter((e) => e.type === 'content_block_start');
+    assert.strictEqual(textStart.length, 1);
+    assert.strictEqual(textStart[0].index, 1);
+    assert.deepStrictEqual(textStart[0].content_block, { type: 'text', text: '' });
+    assert.deepStrictEqual(
+      second.filter((e) => e.type === 'content_block_delta').map((e) => e.delta.type),
+      ['thinking_delta', 'text_delta']
+    );
+
+    const final = convert.openAIChunkToAnthropicEvents(
+      { choices: [{ delta: {}, finish_reason: 'stop' }] },
+      state
+    );
+    assert.deepStrictEqual(
+      final.filter((e) => e.type === 'content_block_stop').map((e) => e.index),
+      [0, 1]
+    );
+    assert.ok(final.some((e) => e.type === 'message_stop'));
+  });
+
+  await test('aggregates reasoning content and maps it to an Anthropic thinking block', () => {
+    const completion = convert.aggregateOpenAIChunks(
+      [
+        { choices: [{ delta: { reasoning_content: 'step 1 ' }, finish_reason: null }] },
+        { choices: [{ delta: { reasoning: 'step 2' }, finish_reason: null }] },
+        { choices: [{ delta: { content: 'answer' }, finish_reason: 'stop' }] },
+      ],
+      'm'
+    );
+    assert.strictEqual(completion.choices[0].message.reasoning_content, 'step 1 step 2');
+
+    const anthropic = convert.openAIResponseToAnthropic(completion);
+    assert.deepStrictEqual(anthropic.content[0], { type: 'thinking', thinking: 'step 1 step 2' });
+    assert.deepStrictEqual(anthropic.content[1], { type: 'text', text: 'answer' });
+  });
+
+  await test('Anthropic request drops thinking blocks from history', () => {
+    const req = convert.anthropicRequestToOpenAI({
+      model: 'm',
+      messages: [
+        { role: 'user', content: 'hi' },
+        {
+          role: 'assistant',
+          content: [
+            { type: 'thinking', thinking: 'private chain of thought' },
+            { type: 'text', text: 'hello' },
+          ],
+        },
+      ],
+    });
+    const assistant = req.messages.find((m) => m.role === 'assistant');
+    assert.strictEqual(assistant.content, 'hello');
+    assert.ok(!JSON.stringify(req).includes('private chain of thought'));
   });
 
   console.log('Client autodetect');

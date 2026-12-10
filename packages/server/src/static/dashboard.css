@@ -275,6 +275,53 @@ button:disabled { opacity: .5; cursor: not-allowed; filter: none; }
 
 @keyframes chat-blink { 50% { opacity: 0; } }
 
+/* ---- Reasoning panel --------------------------------------------------- */
+
+.reasoning {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.reasoning summary {
+  cursor: pointer;
+  user-select: none;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .01em;
+}
+
+.reasoning-text {
+  margin-top: 6px;
+  padding: 8px 10px;
+  max-height: 240px;
+  overflow-y: auto;
+  background: rgba(255, 255, 255, .02);
+  border-left: 2px solid var(--border);
+  border-radius: 0 8px 8px 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.5;
+}
+
+.reasoning-label.streaming {
+  background: linear-gradient(90deg, var(--muted) 0%, var(--text) 45%, var(--accent) 55%, var(--muted) 100%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: reasoning-shimmer 1.6s linear infinite;
+}
+
+@keyframes reasoning-shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reasoning-label.streaming { animation: none; }
+}
+
 .chat-input-row { display: flex; align-items: flex-end; gap: 10px; }
 .chat-input-row textarea { flex: 1; margin: 0; }
 .chat-input-row button { height: 40px; flex: none; }

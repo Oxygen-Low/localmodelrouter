@@ -84,6 +84,11 @@ async function main() {
   const body = await res.json();
   assert('openai non-stream is JSON', res.headers.get('content-type').includes('application/json'));
   assert('openai non-stream content', body.choices && body.choices[0].message.content.trim() === 'hello world', JSON.stringify(body));
+  assert(
+    'openai non-stream reasoning',
+    body.choices && typeof body.choices[0].message.reasoning_content === 'string' && body.choices[0].message.reasoning_content.includes('think'),
+    JSON.stringify(body.choices && body.choices[0].message)
+  );
   assert('openai non-stream usage', body.usage && body.usage.completion_tokens === 2, JSON.stringify(body.usage));
 
   // 2. Anthropic non-streaming.
@@ -93,8 +98,11 @@ async function main() {
     body: JSON.stringify({ model: 'fake-ollama:latest', stream: false, messages: [{ role: 'user', content: 'alpha beta' }] }),
   });
   const msg = await res.json();
+  const msgText = (msg.content || []).find((b) => b.type === 'text');
+  const msgThinking = (msg.content || []).find((b) => b.type === 'thinking');
   assert('anthropic non-stream shape', msg.type === 'message' && Array.isArray(msg.content), JSON.stringify(msg));
-  assert('anthropic non-stream text', msg.content[0] && msg.content[0].text.trim() === 'alpha beta', JSON.stringify(msg.content));
+  assert('anthropic non-stream text', msgText && msgText.text.trim() === 'alpha beta', JSON.stringify(msg.content));
+  assert('anthropic non-stream reasoning', msgThinking && msgThinking.thinking.includes('think'), JSON.stringify(msg.content));
   assert('anthropic stop_reason', msg.stop_reason === 'end_turn', msg.stop_reason);
 
   // 3. Anthropic streaming framing: every data event must be accompanied by
@@ -118,6 +126,7 @@ async function main() {
   assert('anthropic starts with message_start', eventNames[0] && eventNames[0].event === 'message_start');
   assert('anthropic ends with message_stop', eventNames[eventNames.length - 1] && eventNames[eventNames.length - 1].event === 'message_stop');
   assert('anthropic text deltas present', text.includes('text_delta'));
+  assert('anthropic reasoning deltas present', text.includes('thinking_delta'));
   assert('anthropic has no [DONE] sentinel', !eventNames.some((e) => e.data === '[DONE]'));
 
   // 4. Token reset: new token works, old token is rejected.

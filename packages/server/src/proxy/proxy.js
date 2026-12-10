@@ -4,6 +4,7 @@ const { sseData, formatSSE } = require('@lmr/shared');
 const {
   anthropicRequestToOpenAI,
   openAIChunkToAnthropicEvents,
+  closeAnthropicStream,
   anthropicStreamOpeners,
   aggregateOpenAIChunks,
   openAIResponseToAnthropic,
@@ -145,13 +146,10 @@ function createHandler({ format, registry, usageLogger, proxyTimeoutMs }) {
         // Ensure the client always sees a properly terminated message even if
         // the host closed the stream without a finish_reason chunk.
         if (!streamState.finished) {
-          writeAnthropicEvent(res, { type: 'content_block_stop', index: 0 });
-          writeAnthropicEvent(res, {
-            type: 'message_delta',
-            delta: { stop_reason: 'end_turn', stop_sequence: null },
-            usage: { output_tokens: (usage && usage.completion_tokens) || 0 },
+          const closing = closeAnthropicStream(streamState, {
+            outputTokens: (usage && usage.completion_tokens) || 0,
           });
-          writeAnthropicEvent(res, { type: 'message_stop' });
+          for (const evt of closing) writeAnthropicEvent(res, evt);
         }
         logUsage(200, usage);
         // Anthropic's protocol has no [DONE] sentinel; message_stop ends it.

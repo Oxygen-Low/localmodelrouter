@@ -319,6 +319,66 @@ function addChatBubble(className, text) {
   return bubble;
 }
 
+// Assistant turns may carry a reasoning panel above the answer. The panel is
+// hidden until the first reasoning delta, shimmers while reasoning streams,
+// and collapses once the answer starts.
+function addAssistantBubble() {
+  const empty = els.chatLog.querySelector('.chat-empty');
+  if (empty) empty.remove();
+
+  const bubble = document.createElement('div');
+  bubble.className = 'msg assistant typing';
+
+  const reasoning = document.createElement('details');
+  reasoning.className = 'reasoning hidden';
+  reasoning.open = true;
+  const summary = document.createElement('summary');
+  const label = document.createElement('span');
+  label.className = 'reasoning-label';
+  label.textContent = 'Reasoning…';
+  summary.appendChild(label);
+  reasoning.appendChild(summary);
+  const reasoningText = document.createElement('div');
+  reasoningText.className = 'reasoning-text';
+  // A single text node: appendData is O(1) per delta, unlike rewriting
+  // textContent for the whole (potentially long) reasoning on every chunk.
+  const reasoningNode = document.createTextNode('');
+  reasoningText.appendChild(reasoningNode);
+  reasoning.appendChild(reasoningText);
+
+  const answer = document.createElement('div');
+  answer.className = 'answer';
+
+  bubble.append(reasoning, answer);
+  els.chatLog.appendChild(bubble);
+  scrollChat();
+  return {
+    bubble,
+    reasoning,
+    label,
+    reasoningNode,
+    answer,
+    reasoningStartedAt: null,
+    reasoningDone: false,
+  };
+}
+
+function startReasoning(turn) {
+  if (turn.reasoningStartedAt != null) return;
+  turn.reasoningStartedAt = performance.now();
+  turn.reasoning.classList.remove('hidden');
+  turn.label.classList.add('streaming');
+}
+
+function finishReasoning(turn, { collapse = true } = {}) {
+  if (turn.reasoningStartedAt == null || turn.reasoningDone) return;
+  turn.reasoningDone = true;
+  turn.label.classList.remove('streaming');
+  const seconds = ((performance.now() - turn.reasoningStartedAt) / 1000).toFixed(1);
+  turn.label.textContent = `Reasoning · ${seconds}s`;
+  if (collapse) turn.reasoning.open = false;
+}
+
 function resetChat() {
   if (chat.controller) chat.controller.abort();
   chat.history = [];
@@ -363,7 +423,7 @@ async function sendChat() {
   if (system) messages.push({ role: 'system', content: system });
   messages.push(...chat.history);
 
-  const bubble = addChatBubble('assistant typing', '');
+  const turn = addAssistantBubble();
   let answer = '';
   const controller = new AbortController();
   chat.streaming = true;
@@ -406,35 +466,49 @@ async function sendChat() {
         }
         if (chunk.error) throw new Error(chunk.error.message || 'upstream error');
         const delta = chunk.choices && chunk.choices[0] && chunk.choices[0].delta;
-        if (delta && delta.content) {
-          answer += delta.content;
-          bubble.textContent = answer;
-          bubble.classList.remove('typing');
-          scrollChat();
+        if (delta) {
+          // The /api/chat path is OpenAI passthrough, so accept the common
+          // reasoning field names different local servers use.
+          const reasoning = delta.reasoning_content ?? delta.reasoning ?? delta.thinking;
+          if (typeof reasoning === 'string' && reasoning.length) {
+            startReasoning(turn);
+            turn.reasoningNode.appendData(reasoning);
+            scrollChat();
+          }
+          if (delta.content) {
+            finishReasoning(turn);
+            answer += delta.content;
+            turn.answer.textContent = answer;
+            turn.bubble.classList.remove('typing');
+            scrollChat();
+          }
         }
       }
     }
 
     if (chat.controller !== controller) return; // cleared while streaming
-    bubble.classList.remove('typing');
+    turn.bubble.classList.remove('typing');
+    // No answer arrived: keep the completed reasoning readable.
+    finishReasoning(turn, { collapse: false });
     if (answer) {
       chat.history.push({ role: 'assistant', content: answer });
       els.chatStatus.textContent = '';
     } else {
       chat.history.pop(); // nothing was answered; forget the user message
-      bubble.remove();
+      if (turn.reasoningStartedAt == null) turn.bubble.remove();
       addChatBubble('error', 'The model returned an empty response.');
     }
   } catch (err) {
-    bubble.classList.remove('typing');
+    turn.bubble.classList.remove('typing');
     if (err.name === 'AbortError') {
-      bubble.remove(); // Clear already reset the conversation
+      turn.bubble.remove(); // Clear already reset the conversation
     } else if (chat.controller === controller) {
+      finishReasoning(turn, { collapse: false });
       if (answer) {
         chat.history.push({ role: 'assistant', content: answer });
       } else {
         chat.history.pop();
-        bubble.remove();
+        if (turn.reasoningStartedAt == null) turn.bubble.remove();
       }
       addChatBubble('error', err.message || String(err));
       els.chatStatus.textContent = '';

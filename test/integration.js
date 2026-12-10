@@ -52,6 +52,7 @@ async function collectAnthropic(url, body, token) {
   const decoder = new TextDecoder();
   let buf = '';
   let text = '';
+  let reasoning = '';
   let inputTokens = 0;
   let outputTokens = 0;
   while (true) {
@@ -67,11 +68,12 @@ async function collectAnthropic(url, body, token) {
       let evt;
       try { evt = JSON.parse(data); } catch { continue; }
       if (evt.type === 'content_block_delta' && evt.delta?.type === 'text_delta') text += evt.delta.text || '';
+      if (evt.type === 'content_block_delta' && evt.delta?.type === 'thinking_delta') reasoning += evt.delta.thinking || '';
       if (evt.type === 'message_start') inputTokens = evt.message?.usage?.input_tokens || 0;
       if (evt.type === 'message_delta') outputTokens = evt.usage?.output_tokens || 0;
     }
   }
-  return { text, inputTokens, outputTokens };
+  return { text, reasoning, inputTokens, outputTokens };
 }
 
 async function main() {
@@ -119,6 +121,8 @@ async function main() {
     messages: [{ role: 'user', content: 'one two three' }],
   }, token);
   assert('received streamed text', r1.text.includes('one') && r1.text.includes('three'), JSON.stringify(r1.text));
+  assert('received streamed reasoning', r1.reasoning.includes('think'), JSON.stringify(r1.reasoning));
+  assert('reasoning did not leak into text', !r1.text.includes('think'), JSON.stringify(r1.text));
   assert('output tokens captured', r1.outputTokens === 3, `got ${r1.outputTokens}`);
 
   // 6. Chat via OpenAI format.
@@ -132,6 +136,7 @@ async function main() {
   const decoder = new TextDecoder();
   let buf2 = '';
   let out2 = '';
+  let reasoning2 = '';
   while (true) {
     const { done, value } = await r2reader.read();
     if (done) break;
@@ -144,10 +149,13 @@ async function main() {
         if (d === '[DONE]' || !d) continue;
         const chunk = JSON.parse(d);
         out2 += chunk?.choices?.[0]?.delta?.content || '';
+        reasoning2 += chunk?.choices?.[0]?.delta?.reasoning_content || '';
       }
     }
   }
   assert('openai stream received', out2.includes('a') && out2.includes('b'), JSON.stringify(out2));
+  assert('openai stream carries reasoning_content', reasoning2.includes('think'), JSON.stringify(reasoning2));
+  assert('openai reasoning did not leak into content', !out2.includes('think'), JSON.stringify(out2));
 
   // 7. Usage logged (via session cookie from login).
   console.log('\n[7] usage logged');
