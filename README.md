@@ -142,9 +142,10 @@ it through a Cloudflare tunnel via `cloudflared`.
 - Remote clients authenticate with a **remote key**, generated per user in the
   same card. LAN API tokens and dashboard session cookies never work through the
   tunnel.
-- A remote key reaches only models that (a) the user ticked in the card and
-  (b) the user's own nodes host. Everything else is `403`, and `/v1/models`
-  through the tunnel lists just that intersection.
+- A remote key reaches the models the user's own nodes host. Ticking models in
+  the card narrows that further; leaving the list empty means all of them.
+  Models hosted by other users are always `403`, and `/v1/models` through the
+  tunnel lists only what the key can reach.
 - Remote requests are **not** recorded in the usage log, the active request
   list, or lifetime per-user totals.
 
