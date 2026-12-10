@@ -530,6 +530,82 @@ async function main() {
     }
   });
 
+  console.log('Client autodetect (custom backends)');
+  await test('probeCustomBackends lists models from a reachable OpenAI-compatible server', async () => {
+    const http = require('http');
+    const { probeCustomBackends } = require('../packages/client/src/autodetect/custom');
+    const server = http.createServer((req, res) => {
+      if (req.url === '/v1/models') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ data: [{ id: 'gpt-fake' }, { id: 'local-llm' }] }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const url = `http://127.0.0.1:${server.address().port}`;
+    try {
+      const { models, needsKeyByUrl } = await probeCustomBackends([{ url, apiKey: 'k' }]);
+      assert.deepStrictEqual(models.map((m) => m.model), ['gpt-fake', 'local-llm']);
+      assert.ok(models.every((m) => m.backend === 'custom'));
+      assert.ok(models.every((m) => m.backendUrl === url));
+      assert.deepStrictEqual(needsKeyByUrl, {});
+    } finally {
+      server.close();
+    }
+  });
+
+  await test('probeCustomBackends needsKey on 401 and skips unreachable backends', async () => {
+    const http = require('http');
+    const { probeCustomBackends } = require('../packages/client/src/autodetect/custom');
+    const needed = http.createServer((req, res) => {
+      if (req.url === '/v1/models') {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'unauthorized' }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise((resolve) => needed.listen(0, '127.0.0.1', resolve));
+    const neededUrl = `http://127.0.0.1:${needed.address().port}`;
+    try {
+      const { models, needsKeyByUrl } = await probeCustomBackends([
+        { url: 'http://127.0.0.1:1', apiKey: 'x' }, // unreachable
+        { url: neededUrl },
+      ]);
+      assert.deepStrictEqual(models, [], 'no models when the only backend needs a key');
+      assert.strictEqual(needsKeyByUrl[neededUrl], true);
+    } finally {
+      needed.close();
+    }
+  });
+
+  await test('testCustomUrl resolves with models and throws when unreachable', async () => {
+    const http = require('http');
+    const { testCustomUrl } = require('../packages/client/src/autodetect/custom');
+    const server = http.createServer((req, res) => {
+      if (req.url === '/v1/models') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ data: [{ id: 'ok' }] }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const url = `http://127.0.0.1:${server.address().port}`;
+    try {
+      const res = await testCustomUrl(url);
+      assert.strictEqual(res.models[0].model, 'ok');
+      assert.strictEqual(res.backend, 'custom');
+      await assert.rejects(testCustomUrl('http://127.0.0.1:1'), /nothing answered/);
+    } finally {
+      server.close();
+    }
+  });
+
   console.log('Client address detection');
   await test('prefers the interface on the router subnet over virtual adapters', () => {
     const { detectLocalIp, localAddressFor } = require('../packages/client/src/config');
