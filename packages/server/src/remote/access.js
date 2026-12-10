@@ -69,11 +69,19 @@ function lanModelGate(store) {
   };
 }
 
-/** Gate for the tunnel proxy: allow-list AND ownership, deny by default. */
+/**
+ * Gate for the tunnel proxy: owned models, optionally narrowed by the user's
+ * allow-list. An empty allow-list means "not configured yet", which falls back
+ * to every model the user's own nodes host, so a fresh setup is usable (and
+ * `/v1/models` is not mysteriously empty). Ticking models restricts it.
+ */
 function remoteModelGate(store) {
   return (req) => {
     const username = req.user && req.user.username;
-    return intersect(allowedModelsFor(store, username), ownedModelsFor(store, username));
+    const owned = ownedModelsFor(store, username);
+    const allow = allowedModelsFor(store, username);
+    if (allow.size === 0) return owned;
+    return intersect(allow, owned);
   };
 }
 
