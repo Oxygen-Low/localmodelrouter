@@ -1079,6 +1079,38 @@ setTimeout(() => process.exit(0), 8000);
     assert.deepStrictEqual(cleanRemoteModels(undefined), []);
   });
 
+  await test('ownedModelsFor returns only the models a user hosts', () => {
+    const { ownedModelsFor } = require('../packages/server/src/remote/access');
+    const dir = tmpDir('lmr-owned-');
+    try {
+      const store = createDataStore(dir);
+      store.createUser({ username: 'alice' });
+      store.createUser({ username: 'bob' });
+      const registry = new Registry(store);
+      registry.registerHost({
+        nodeId: 'alice-1',
+        username: 'alice',
+        host: '127.0.0.1',
+        port: 1,
+        token: 't1',
+        models: [{ model: 'a-chat' }, { model: 'a-vision', modality: 'image' }],
+      });
+      registry.registerHost({
+        nodeId: 'bob-1',
+        username: 'bob',
+        host: '127.0.0.1',
+        port: 2,
+        token: 't2',
+        models: [{ model: 'b-chat' }],
+      });
+      assert.deepStrictEqual([...ownedModelsFor(store, 'alice')].sort(), ['a-chat', 'a-vision']);
+      assert.deepStrictEqual([...ownedModelsFor(store, 'bob')], ['b-chat']);
+      assert.deepStrictEqual([...ownedModelsFor(store, 'nobody')], []);
+    } finally {
+      rmrf(dir);
+    }
+  });
+
   console.log('Cloudflare tunnel');
   await test('parseTunnelUrl finds the quick-tunnel URL and ignores other lines', () => {
     const { parseTunnelUrl } = require('../packages/server/src/remote/tunnel');
@@ -1250,7 +1282,7 @@ setTimeout(() => process.exit(0), 8000);
       const store = createDataStore(dir);
       const { token: lanToken } = store.createUser({ username: 'frank' });
       const { token: remoteToken } = store.mintRemoteKey('frank');
-      store.setRemoteModels('frank', ['m1']);
+      store.setRemoteModels('frank', ['m1', 'gina-model']);
       const registry = new Registry(store);
       registry.registerHost({
         nodeId: 'n1',
@@ -1259,6 +1291,16 @@ setTimeout(() => process.exit(0), 8000);
         port: upstream.address().port,
         token: 'host-token',
         models: [{ model: 'm1' }, { model: 'm2' }],
+      });
+      // Another user's model: even if frank allow-lists it, it is not his.
+      store.createUser({ username: 'gina' });
+      registry.registerHost({
+        nodeId: 'n2',
+        username: 'gina',
+        host: '127.0.0.1',
+        port: upstream.address().port,
+        token: 'host-token-2',
+        models: [{ model: 'gina-model' }],
       });
 
       const app = createRemoteApp({ store, registry, proxyTimeoutMs: 5000, mediaTimeoutMs: 5000 });
@@ -1292,6 +1334,14 @@ setTimeout(() => process.exit(0), 8000);
         });
         assert.strictEqual(res.status, 403);
 
+        // A model owned by another user stays out of reach even when listed.
+        res = await fetch(`${base}/v1/chat/completions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${remoteToken}` },
+          body: JSON.stringify({ model: 'gina-model', messages: [{ role: 'user', content: 'hi' }] }),
+        });
+        assert.strictEqual(res.status, 403);
+
         // An enabled model works end to end.
         res = await fetch(`${base}/v1/chat/completions`, {
           method: 'POST',
@@ -1310,6 +1360,213 @@ setTimeout(() => process.exit(0), 8000);
       }
     } finally {
       if (upstream) await new Promise((resolve) => upstream.close(resolve));
+      rmrf(dir);
+    }
+  });
+
+  console.log('LAN model ownership');
+  await test('a LAN API token only reaches models its owner hosts', async () => {
+    const http = require('http');
+    const { createApp } = require('../packages/server/src/app');
+    const { buildMiddleware } = require('../packages/server/src/auth/middleware');
+    const { createProxy } = require('../packages/server/src/proxy/proxy');
+    const { UsageLogger } = require('../packages/server/src/usage/logger');
+    const { lanModelGate } = require('../packages/server/src/remote/access');
+    const dir = tmpDir('lmr-lan-own-');
+    let upstream = null;
+    try {
+      upstream = http.createServer((req, res) => {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.write(
+          'data: {"id":"c1","choices":[{"index":0,"delta":{"role":"assistant","content":"ok"},"finish_reason":null}]}\n\n'
+        );
+        res.write('data: {"id":"c1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}\n\n');
+        res.write('data: [DONE]\n\n');
+        res.end();
+      });
+      await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+
+      const store = createDataStore(dir);
+      const { token: aliceToken } = store.createUser({ username: 'alice' });
+      const { token: bobToken } = store.createUser({ username: 'bob' });
+      const registry = new Registry(store);
+      registry.registerHost({
+        nodeId: 'a1',
+        username: 'alice',
+        host: '127.0.0.1',
+        port: upstream.address().port,
+        token: 't1',
+        models: [{ model: 'alice-model' }],
+      });
+      registry.registerHost({
+        nodeId: 'b1',
+        username: 'bob',
+        host: '127.0.0.1',
+        port: upstream.address().port,
+        token: 't2',
+        models: [{ model: 'bob-model' }],
+      });
+
+      const usageLogger = new UsageLogger(store);
+      const proxy = createProxy({
+        registry,
+        usageLogger,
+        proxyTimeoutMs: 5000,
+        allowedModels: lanModelGate(store),
+      });
+      const middleware = buildMiddleware(store, 'test-secret');
+      const { app } = createApp({
+        store,
+        registry,
+        usageLogger,
+        proxy,
+        middleware,
+        sessionSecret: 'test-secret',
+        signupKey: 'test-key',
+      });
+      const server = http.createServer(app);
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const base = `http://127.0.0.1:${server.address().port}`;
+
+      try {
+        const call = (model, token, headers = {}) =>
+          fetch(`${base}/v1/chat/completions`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+              ...headers,
+            },
+            body: JSON.stringify({ model, messages: [{ role: 'user', content: 'hi' }] }),
+          });
+
+        let res = await fetch(`${base}/v1/models`, {
+          headers: { Authorization: `Bearer ${aliceToken}` },
+        });
+        let listed = await res.json();
+        assert.deepStrictEqual(listed.data.map((m) => m.id), ['alice-model']);
+
+        assert.strictEqual((await call('alice-model', aliceToken)).status, 200);
+        assert.strictEqual((await call('bob-model', aliceToken)).status, 403);
+        assert.strictEqual((await call('bob-model', bobToken)).status, 200);
+
+        // The dashboard session is not an API key and keeps full pool access.
+        res = await fetch(`${base}/api/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: 'alice', token: aliceToken }),
+        });
+        const cookie = (res.headers.get('set-cookie') || '').split(';')[0];
+        assert.ok(cookie.startsWith('lmr_session='));
+        const sessionRes = await fetch(`${base}/api/chat`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Cookie: cookie },
+          body: JSON.stringify({ model: 'bob-model', messages: [{ role: 'user', content: 'hi' }] }),
+        });
+        assert.strictEqual(sessionRes.status, 200);
+      } finally {
+        await new Promise((resolve) => server.close(resolve));
+      }
+    } finally {
+      if (upstream) await new Promise((resolve) => upstream.close(resolve));
+      rmrf(dir);
+    }
+  });
+
+  console.log('Remote API');
+  await test('remote routes toggle, mint a key, and save a cleaned model list', async () => {
+    const http = require('http');
+    const { createApp } = require('../packages/server/src/app');
+    const { buildMiddleware } = require('../packages/server/src/auth/middleware');
+    const { UsageLogger } = require('../packages/server/src/usage/logger');
+    const dir = tmpDir('lmr-remote-api-');
+    try {
+      const store = createDataStore(dir);
+      const { token } = store.createUser({ username: 'hana' });
+      const registry = new Registry(store);
+      let enabled = false;
+      const remote = {
+        status: () => ({
+          enabled,
+          status: enabled ? 'running' : 'stopped',
+          url: enabled ? 'https://x.trycloudflare.com' : '',
+          previousUrl: '',
+          urlChanged: false,
+          stable: false,
+          error: '',
+          port: 8099,
+          tokenMode: false,
+        }),
+        enable: async () => {
+          enabled = true;
+          return remote.status();
+        },
+        disable: async () => {
+          enabled = false;
+          return remote.status();
+        },
+      };
+      const middleware = buildMiddleware(store, 'test-secret');
+      const { app } = createApp({
+        store,
+        registry,
+        usageLogger: new UsageLogger(store),
+        proxy: {},
+        middleware,
+        remote,
+        sessionSecret: 'test-secret',
+        signupKey: 'test-key',
+      });
+      const server = http.createServer(app);
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const base = `http://127.0.0.1:${server.address().port}`;
+      try {
+        const login = await fetch(`${base}/api/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: 'hana', token }),
+        });
+        const cookie = (login.headers.get('set-cookie') || '').split(';')[0];
+        const call = (path, options = {}) =>
+          fetch(`${base}${path}`, {
+            ...options,
+            headers: { 'Content-Type': 'application/json', Cookie: cookie, ...(options.headers || {}) },
+          });
+
+        let res = await call('/api/remote');
+        let body = await res.json();
+        assert.strictEqual(body.enabled, false);
+        assert.deepStrictEqual(body.models, []);
+        assert.strictEqual(body.hasKey, false);
+
+        res = await call('/api/remote/enable', { method: 'POST' });
+        body = await res.json();
+        assert.strictEqual(body.enabled, true);
+        assert.strictEqual(body.url, 'https://x.trycloudflare.com');
+
+        res = await call('/api/remote/models', {
+          method: 'PUT',
+          body: JSON.stringify({ models: ['m1', 'm1', ''] }),
+        });
+        body = await res.json();
+        assert.deepStrictEqual(body.models, ['m1']);
+
+        res = await call('/api/remote/key', { method: 'POST' });
+        body = await res.json();
+        assert.ok(body.key.startsWith('lmr_remote_'));
+        assert.strictEqual(body.remote.hasKey, true);
+
+        res = await call('/api/remote/key', { method: 'DELETE' });
+        body = await res.json();
+        assert.strictEqual(body.remote.hasKey, false);
+
+        res = await call('/api/remote/disable', { method: 'POST' });
+        body = await res.json();
+        assert.strictEqual(body.enabled, false);
+      } finally {
+        await new Promise((resolve) => server.close(resolve));
+      }
+    } finally {
       rmrf(dir);
     }
   });

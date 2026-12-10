@@ -95,7 +95,64 @@
       </div>
 
       <div id="view-config" class="hidden">
-        <div class="config-blank"></div>
+        <section class="card remote-card">
+          <h2>Remote Access</h2>
+          <p class="muted small">
+            Publishes the model endpoints through a Cloudflare tunnel so they can be
+            reached outside the LAN. Only remote keys work through the tunnel, only the
+            models you tick below are routable, and remote requests are not written to
+            the usage log.
+          </p>
+
+          <div class="remote-row">
+            <button type="button" id="remote-toggle" data-enabled="0">Enable remote access</button>
+            <span id="remote-status" class="muted small">Checking…</span>
+          </div>
+
+          <div class="remote-row">
+            <span class="remote-label">Public URL</span>
+            <code id="remote-url">n/a</code>
+            <button type="button" id="remote-copy-url" class="secondary hidden">Copy</button>
+          </div>
+
+          <p id="remote-url-warning" class="remote-warning hidden"></p>
+          <p id="remote-note" class="muted small"></p>
+        </section>
+
+        <section class="card remote-card">
+          <h2>Your remote key</h2>
+          <p class="muted small">
+            A remote key is separate from your LAN API token. It only works through the
+            tunnel, it can only reach models your own nodes host, and it can be revoked
+            without affecting anything on the LAN.
+          </p>
+          <div class="remote-row">
+            <span id="remote-key-state" class="muted small">no remote key yet</span>
+            <button type="button" id="remote-generate-key">Generate key</button>
+            <button type="button" id="remote-revoke-key" class="secondary">Revoke</button>
+          </div>
+          <div id="remote-key-out" class="copy-row hidden">
+            <code id="remote-key-value"></code>
+            <button type="button" id="remote-copy-key" class="secondary">Copy</button>
+          </div>
+        </section>
+
+        <section class="card remote-card">
+          <h2>Models available remotely</h2>
+          <p class="muted small">
+            Only ticked models can be called with your remote key. Only models hosted by
+            your own nodes are listed, and they must be online to answer.
+          </p>
+          <div id="remote-models" class="model-picker"></div>
+          <p id="remote-models-empty" class="muted small hidden">
+            None of your nodes host a model yet. Start a client and register a host, then
+            reload this tab.
+          </p>
+          <div class="remote-row">
+            <button type="button" id="remote-save-models">Save models</button>
+            <span id="remote-save-status" class="muted small"></span>
+          </div>
+        </section>
       </div>
 
       <div id="view-users" class="hidden">

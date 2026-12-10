@@ -4,7 +4,7 @@ const express = require('express');
 const { createProxy } = require('../proxy/proxy');
 const { buildRemoteMiddleware } = require('../auth/middleware');
 const { NullUsageLogger } = require('../usage/logger');
-const { allowedModelsFor } = require('./access');
+const { remoteModelGate } = require('./access');
 const { asyncHandler } = require('../app');
 
 /**
@@ -30,7 +30,7 @@ function createRemoteApp({ store, registry, proxyTimeoutMs, mediaTimeoutMs }) {
     usageLogger: new NullUsageLogger(),
     proxyTimeoutMs,
     mediaTimeoutMs,
-    allowedModels: (req) => allowedModelsFor(store, req.user.username),
+    allowedModels: remoteModelGate(store),
   });
 
   app.get('/health', (req, res) => res.json({ status: 'ok' }));

@@ -32,4 +32,57 @@ function allowedModelsFor(store, username) {
   return new Set(store.getRemoteModels(username));
 }
 
-module.exports = { cleanRemoteModels, allowedModelsFor, MAX_MODELS, MAX_ID_LENGTH };
+/**
+ * Model ids hosted by this user's own client nodes, online or not. Offline
+ * hosts still count as owned, so the answer does not flap as machines sleep;
+ * using a model whose host is offline fails at routing with a 404.
+ */
+function ownedModelsFor(store, username) {
+  const owned = new Set();
+  if (!username) return owned;
+  for (const host of store.listHosts({ onlineOnly: false })) {
+    if (host.username !== username) continue;
+    for (const model of host.models || []) {
+      const id = typeof model === 'string' ? model : model && model.model;
+      if (id) owned.add(id);
+    }
+  }
+  return owned;
+}
+
+function intersect(a, b) {
+  const out = new Set();
+  for (const id of a) if (b.has(id)) out.add(id);
+  return out;
+}
+
+/**
+ * Gate for the LAN (/v1) proxy: an API token only reaches the models that
+ * user's own nodes host. A dashboard session (`req.token` is null) is not an
+ * API key and keeps the whole pool, so the Chat / Test tab can exercise any
+ * model on the network.
+ */
+function lanModelGate(store) {
+  return (req) => {
+    if (!req.token) return null;
+    return ownedModelsFor(store, req.user && req.user.username);
+  };
+}
+
+/** Gate for the tunnel proxy: allow-list AND ownership, deny by default. */
+function remoteModelGate(store) {
+  return (req) => {
+    const username = req.user && req.user.username;
+    return intersect(allowedModelsFor(store, username), ownedModelsFor(store, username));
+  };
+}
+
+module.exports = {
+  cleanRemoteModels,
+  allowedModelsFor,
+  ownedModelsFor,
+  lanModelGate,
+  remoteModelGate,
+  MAX_MODELS,
+  MAX_ID_LENGTH,
+};

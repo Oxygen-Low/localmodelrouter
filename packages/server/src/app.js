@@ -24,6 +24,7 @@ const { createProxy } = require('./proxy/proxy');
 const { UsageLogger } = require('./usage/logger');
 const { Registry } = require('./registry/registry');
 const { USAGE_LOG_LIMIT } = require('./datastore/store-json');
+const { cleanRemoteModels, ownedModelsFor } = require('./remote/access');
 
 function parseCookies(req) {
   const header = req.headers.cookie || '';
@@ -55,10 +56,44 @@ function asyncHandler(fn) {
 }
 
 /**
+ * Shape the dashboard needs for Remote Access: tunnel state, key state, and
+ * the models the caller may offer. Only models the user's own nodes host can be
+ * offered, because an API key (remote or LAN) is scoped to owned models.
+ */
+function remoteInfo({ remote, store, registry, username }) {
+  const status = remote
+    ? remote.status()
+    : { enabled: false, status: 'stopped', url: '', error: '', port: null };
+  const owned = ownedModelsFor(store, username);
+  const models = store.getRemoteModels(username);
+  // Keep previously selected ids visible even if their host is offline right
+  // now, so saving the list does not silently drop an unplugged machine.
+  const available = new Set(owned);
+  for (const id of models) available.add(id);
+  const user = store.getUserByUsername(username);
+  return {
+    ...status,
+    hasKey: !!(user && user.remoteKeyHash),
+    models,
+    availableModels: [...available].sort(),
+    ownedModels: [...owned].sort(),
+  };
+}
+
+/**
  * Wire the Express app: auth routes, registry, usage, /v1 proxy, and the
  * static dashboard. Returns { app, registry, usageLogger }.
  */
-function createApp({ store, registry, usageLogger, proxy, middleware, sessionSecret, signupKey }) {
+function createApp({
+  store,
+  registry,
+  usageLogger,
+  proxy,
+  middleware,
+  remote,
+  sessionSecret,
+  signupKey,
+}) {
   const app = express();
   app.use(express.json({ limit: '4mb' }));
   app.use((req, res, next) => {
@@ -193,6 +228,51 @@ function createApp({ store, registry, usageLogger, proxy, middleware, sessionSec
   // Accounts with lifetime request/token totals (dashboard Users tab).
   app.get('/api/users', middleware.requireSession, (req, res) => {
     return res.json({ users: store.listUsers() });
+  });
+
+  // ---- Remote access -----------------------------------------------------
+
+  app.get('/api/remote', middleware.requireSession, (req, res) => {
+    return res.json(remoteInfo({ remote, store, registry, username: req.user.username }));
+  });
+
+  app.post('/api/remote/enable', middleware.requireSession, asyncHandler(async (req, res) => {
+    if (!remote) return res.status(503).json({ error: { message: 'remote access is unavailable' } });
+    await remote.enable();
+    return res.json(remoteInfo({ remote, store, registry, username: req.user.username }));
+  }));
+
+  app.post('/api/remote/disable', middleware.requireSession, asyncHandler(async (req, res) => {
+    if (!remote) return res.status(503).json({ error: { message: 'remote access is unavailable' } });
+    await remote.disable();
+    return res.json(remoteInfo({ remote, store, registry, username: req.user.username }));
+  }));
+
+  // Mint (or rotate) the caller's remote key. Shown once, like the LAN token.
+  app.post('/api/remote/key', middleware.requireSession, (req, res) => {
+    const minted = store.mintRemoteKey(req.user.username);
+    return res.json({
+      key: minted.token,
+      warn: 'save this key; it is shown only once',
+      remote: remoteInfo({ remote, store, registry, username: req.user.username }),
+    });
+  });
+
+  app.delete('/api/remote/key', middleware.requireSession, (req, res) => {
+    store.revokeRemoteKey(req.user.username);
+    return res.json({
+      ok: true,
+      remote: remoteInfo({ remote, store, registry, username: req.user.username }),
+    });
+  });
+
+  app.put('/api/remote/models', middleware.requireSession, (req, res) => {
+    const models = cleanRemoteModels((req.body || {}).models);
+    const saved = store.setRemoteModels(req.user.username, models);
+    return res.json({
+      models: saved,
+      remote: remoteInfo({ remote, store, registry, username: req.user.username }),
+    });
   });
 
   // ---- Usage -------------------------------------------------------------

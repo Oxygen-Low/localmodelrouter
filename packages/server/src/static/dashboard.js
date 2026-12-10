@@ -34,6 +34,22 @@ const els = {
   viewChat: document.getElementById('view-chat'),
   usersStats: document.getElementById('users-stats'),
   usersBody: document.querySelector('#users-table tbody'),
+  remoteToggle: document.getElementById('remote-toggle'),
+  remoteStatus: document.getElementById('remote-status'),
+  remoteUrl: document.getElementById('remote-url'),
+  remoteCopyUrl: document.getElementById('remote-copy-url'),
+  remoteUrlWarning: document.getElementById('remote-url-warning'),
+  remoteNote: document.getElementById('remote-note'),
+  remoteKeyState: document.getElementById('remote-key-state'),
+  remoteGenerateKey: document.getElementById('remote-generate-key'),
+  remoteRevokeKey: document.getElementById('remote-revoke-key'),
+  remoteKeyOut: document.getElementById('remote-key-out'),
+  remoteKeyValue: document.getElementById('remote-key-value'),
+  remoteCopyKey: document.getElementById('remote-copy-key'),
+  remoteModels: document.getElementById('remote-models'),
+  remoteModelsEmpty: document.getElementById('remote-models-empty'),
+  remoteSaveModels: document.getElementById('remote-save-models'),
+  remoteSaveStatus: document.getElementById('remote-save-status'),
   chatModel: document.getElementById('chat-model'),
   chatSystem: document.getElementById('chat-system'),
   chatLog: document.getElementById('chat-log'),
@@ -353,6 +369,7 @@ function showViewTab(name) {
   els.viewUsers.classList.toggle('hidden', name !== 'users');
   els.viewChat.classList.toggle('hidden', name !== 'chat');
   if (name === 'chat') els.chatInput.focus();
+  if (name === 'config') loadRemote();
 }
 
 els.viewTabOverview.addEventListener('click', () => showViewTab('overview'));
@@ -757,6 +774,143 @@ function mediaNode(modality, src) {
   video.src = src;
   return video;
 }
+
+// ---- Remote access -------------------------------------------------------
+
+const remotePanel = { data: null, poll: null };
+
+function describeRemote(data) {
+  if (!data.enabled) return 'Remote access is off.';
+  if (data.status === 'running') return data.stable ? 'Remote access is live (stable URL).' : 'Remote access is live.';
+  if (data.status === 'failed') return `Remote access failed: ${data.error || 'unknown error'}`;
+  return 'Starting the tunnel…';
+}
+
+function renderRemote(data) {
+  remotePanel.data = data;
+  els.remoteToggle.textContent = data.enabled ? 'Disable remote access' : 'Enable remote access';
+  els.remoteToggle.dataset.enabled = data.enabled ? '1' : '0';
+  els.remoteStatus.textContent = describeRemote(data);
+  els.remoteUrl.textContent = data.url || 'n/a';
+  els.remoteCopyUrl.classList.toggle('hidden', !data.url);
+
+  if (data.urlChanged && data.previousUrl) {
+    els.remoteUrlWarning.textContent =
+      `The quick tunnel URL changed after a restart (it was ${data.previousUrl}). ` +
+      'Clients still pointed at the old URL stop working.';
+    els.remoteUrlWarning.classList.remove('hidden');
+  } else {
+    els.remoteUrlWarning.classList.add('hidden');
+  }
+
+  els.remoteNote.textContent = !data.enabled
+    ? ''
+    : data.stable
+      ? 'This tunnel uses a named hostname, so the URL survives restarts and auto-updates. Point clients at ANTHROPIC_BASE_URL or OPENAI_BASE_URL, with your remote key as the bearer token.'
+      : 'Quick tunnels get a new hostname every time the server restarts, including auto-updates. Set CLOUDFLARE_TUNNEL_TOKEN and REMOTE_PUBLIC_URL to keep one permanent URL.';
+
+  els.remoteKeyState.textContent = data.hasKey ? 'a remote key is active' : 'no remote key yet';
+
+  const selected = new Set(data.models || []);
+  const options = data.availableModels || [];
+  els.remoteModels.innerHTML = '';
+  els.remoteModelsEmpty.classList.toggle('hidden', options.length > 0);
+  for (const id of options) {
+    const label = document.createElement('label');
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.value = id;
+    box.checked = selected.has(id);
+    label.appendChild(box);
+    label.appendChild(document.createTextNode(id));
+    els.remoteModels.appendChild(label);
+  }
+
+  // Keep polling while a tunnel is still coming up.
+  if (remotePanel.poll) {
+    clearInterval(remotePanel.poll);
+    remotePanel.poll = null;
+  }
+  if (data.enabled && data.status !== 'running' && data.status !== 'failed') {
+    remotePanel.poll = setInterval(loadRemote, 2500);
+  }
+}
+
+async function loadRemote() {
+  try {
+    renderRemote(await api('/api/remote'));
+  } catch (err) {
+    els.remoteStatus.textContent = err.message;
+  }
+}
+
+els.remoteToggle.addEventListener('click', async () => {
+  const enabling = els.remoteToggle.dataset.enabled !== '1';
+  els.remoteToggle.disabled = true;
+  els.remoteStatus.textContent = enabling ? 'Starting the tunnel…' : 'Stopping…';
+  try {
+    renderRemote(await api(enabling ? '/api/remote/enable' : '/api/remote/disable', { method: 'POST' }));
+  } catch (err) {
+    els.remoteStatus.textContent = err.message;
+  } finally {
+    els.remoteToggle.disabled = false;
+  }
+});
+
+els.remoteGenerateKey.addEventListener('click', async () => {
+  try {
+    const result = await api('/api/remote/key', { method: 'POST' });
+    els.remoteKeyValue.textContent = result.key;
+    els.remoteKeyOut.classList.remove('hidden');
+    renderRemote(result.remote);
+  } catch (err) {
+    alert(err.message);
+  }
+});
+
+els.remoteRevokeKey.addEventListener('click', async () => {
+  if (!confirm('Revoke your remote key? Any client using it stops working immediately.')) return;
+  try {
+    const result = await api('/api/remote/key', { method: 'DELETE' });
+    els.remoteKeyOut.classList.add('hidden');
+    els.remoteKeyValue.textContent = '';
+    renderRemote(result.remote);
+  } catch (err) {
+    alert(err.message);
+  }
+});
+
+els.remoteSaveModels.addEventListener('click', async () => {
+  const models = [...els.remoteModels.querySelectorAll('input[type="checkbox"]')]
+    .filter((box) => box.checked)
+    .map((box) => box.value);
+  els.remoteSaveModels.disabled = true;
+  try {
+    const result = await api('/api/remote/models', {
+      method: 'PUT',
+      body: JSON.stringify({ models }),
+    });
+    els.remoteSaveStatus.textContent = `Saved ${result.models.length} model(s).`;
+    renderRemote(result.remote);
+  } catch (err) {
+    els.remoteSaveStatus.textContent = err.message;
+  } finally {
+    els.remoteSaveModels.disabled = false;
+    setTimeout(() => { els.remoteSaveStatus.textContent = ''; }, 2500);
+  }
+});
+
+els.remoteCopyUrl.addEventListener('click', async () => {
+  const ok = await copyText(els.remoteUrl.textContent);
+  els.remoteCopyUrl.textContent = ok ? 'Copied' : 'Press Ctrl+C';
+  setTimeout(() => { els.remoteCopyUrl.textContent = 'Copy'; }, 1500);
+});
+
+els.remoteCopyKey.addEventListener('click', async () => {
+  const ok = await copyText(els.remoteKeyValue.textContent);
+  els.remoteCopyKey.textContent = ok ? 'Copied' : 'Press Ctrl+C';
+  setTimeout(() => { els.remoteCopyKey.textContent = 'Copy'; }, 1500);
+});
 
 async function refresh() {
   if (!signedIn) return;
