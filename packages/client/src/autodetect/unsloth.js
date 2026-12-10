@@ -55,7 +55,15 @@ async function probeUrl(url, timeoutMs) {
 async function testUnslothUrl(url) {
   const res = await probeUrl(url, 3000);
   if (!res) throw new Error('unsloth not reachable');
-  return { models: res.models, backendUrl: url, backend: BACKEND_UNSLOTH };
+  return {
+    models: (res.models || []).map((id) => ({
+      model: typeof id === 'string' ? id : id.id || id.name,
+      backend: BACKEND_UNSLOTH,
+      backendUrl: url,
+    })),
+    backendUrl: url,
+    backend: BACKEND_UNSLOTH,
+  };
 }
 
 module.exports = { probeUnsloth, testUnslothUrl };

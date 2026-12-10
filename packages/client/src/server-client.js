@@ -1,6 +1,6 @@
 'use strict';
 
-const { BEARER_PREFIX } = require('@lmr/shared');
+const { BEARER_PREFIX, DEFAULT_SERVER_PORT, REACHABILITY_TIMEOUT_MS } = require('@lmr/shared');
 
 /**
  * Thin HTTP client for talking to the router server. All long-lived server
@@ -9,6 +9,7 @@ const { BEARER_PREFIX } = require('@lmr/shared');
  */
 class ServerClient {
   /**
+   * @param {() => object} getConfig
    * @param {(path: string, init: object) => Promise<any>} fetcher
    *   injected so tests can stub HTTP; defaults to global fetch
    */
@@ -19,10 +20,17 @@ class ServerClient {
     this.lastError = null;
   }
 
-  get baseUrl() {
-    const cfg = this.getConfig();
-    const port = cfg.serverPort ? `:${cfg.serverPort}` : '';
+  _baseUrl(cfg) {
+    const port = cfg.serverPort ? `:${cfg.serverPort}` : `:${DEFAULT_SERVER_PORT}`;
     return `http://${cfg.serverIp}${port}`;
+  }
+
+  get baseUrl() {
+    return this._baseUrl(this.getConfig());
+  }
+
+  _bearer(cfg) {
+    return { 'Content-Type': 'application/json', Authorization: `${BEARER_PREFIX}${cfg.apiKey}` };
   }
 
   async checkReachable() {
@@ -32,10 +40,11 @@ class ServerClient {
       return false;
     }
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3000);
+    const timer = setTimeout(() => controller.abort(), REACHABILITY_TIMEOUT_MS);
     try {
-      const res = await this.fetcher(`${this.baseUrl}/api/health`, { signal: controller.signal });
+      const res = await this.fetcher(`${this._baseUrl(cfg)}/api/health`, { signal: controller.signal });
       this.status = res.ok ? 'online' : 'disconnected';
+      if (res.ok) this.lastError = null;
       return res.ok;
     } catch (err) {
       this.status = 'disconnected';
@@ -46,61 +55,89 @@ class ServerClient {
     }
   }
 
-  async login(username, token) {
-    const res = await this.fetcher(`${this.baseUrl}/api/login`, {
+  async login(username, token, overrides) {
+    const cfg = { ...this.getConfig(), ...(overrides || {}) };
+    const res = await this.fetcher(`${this._baseUrl(cfg)}/api/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username, token }),
     });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error((body.error && body.error.message) || `login failed (${res.status})`);
+    this.status = 'online';
+    this.lastError = null;
     return body;
   }
 
   async listModels() {
-    const res = await this.fetcher(`${this.baseUrl}/v1/models`, {
-      headers: { 'Content-Type': 'application/json', Authorization: `${BEARER_PREFIX}${this.getConfig().apiKey}` },
+    const cfg = this.getConfig();
+    const res = await this.fetcher(`${this._baseUrl(cfg)}/v1/models`, {
+      headers: this._bearer(cfg),
     });
     if (!res.ok) throw new Error(`models failed (${res.status})`);
     return res.json();
   }
 
   async listHosts() {
-    // Hosts listing requires a session cookie, which the server mints on login.
-    // We mirror it back on each request by re-reading the login cookie jar.
-    const res = await this.fetcher(`${this.baseUrl}/api/hosts`, {
-      headers: { 'Content-Type': 'application/json', Authorization: `${BEARER_PREFIX}${this.getConfig().apiKey}` },
+    const cfg = this.getConfig();
+    const res = await this.fetcher(`${this._baseUrl(cfg)}/api/hosts`, {
+      headers: this._bearer(cfg),
     });
     if (!res.ok) throw new Error(`hosts failed (${res.status})`);
     return res.json();
   }
 
   async register({ host, port, models }) {
-    const res = await this.fetcher(`${this.baseUrl}/api/hosts`, {
+    const cfg = this.getConfig();
+    const res = await this.fetcher(`${this._baseUrl(cfg)}/api/hosts`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `${BEARER_PREFIX}${this.getConfig().apiKey}`,
-      },
-      body: JSON.stringify({ host, port, models, nodeId: this.getConfig().nodeId || this.getConfig().username }),
+      headers: this._bearer(cfg),
+      body: JSON.stringify({ host, port, models, nodeId: cfg.nodeId || cfg.username }),
     });
     const body = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error((body.error && body.error.message) || `register failed (${res.status})`);
+    if (!res.ok) {
+      const err = new Error((body.error && body.error.message) || `register failed (${res.status})`);
+      err.status = res.status;
+      throw err;
+    }
+    this.status = 'online';
+    this.lastError = null;
     return body;
   }
 
   async heartbeat(models) {
     const cfg = this.getConfig();
-    const res = await this.fetcher(`${this.baseUrl}/api/hosts/${cfg.nodeId || cfg.username}/heartbeat`, {
+    const id = encodeURIComponent(cfg.nodeId || cfg.username || '');
+    const res = await this.fetcher(`${this._baseUrl(cfg)}/api/hosts/${id}/heartbeat`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `${BEARER_PREFIX}${cfg.apiKey}`,
-      },
+      headers: this._bearer(cfg),
       body: JSON.stringify({ models }),
     });
-    if (!res.ok) throw new Error(`heartbeat failed (${res.status})`);
+    if (!res.ok) {
+      const err = new Error(`heartbeat failed (${res.status})`);
+      err.status = res.status;
+      throw err;
+    }
+    this.status = 'online';
+    this.lastError = null;
     return res.json();
+  }
+
+  async deregister() {
+    const cfg = this.getConfig();
+    if (!cfg.apiKey) return;
+    const id = encodeURIComponent(cfg.nodeId || cfg.username || '');
+    if (!id) return;
+    const res = await this.fetcher(`${this._baseUrl(cfg)}/api/hosts/${id}/deregister`, {
+      method: 'POST',
+      headers: this._bearer(cfg),
+    });
+    if (!res.ok) {
+      const err = new Error(`deregister failed (${res.status})`);
+      err.status = res.status;
+      throw err;
+    }
+    return res.json().catch(() => ({}));
   }
 
   /**
@@ -108,12 +145,10 @@ class ServerClient {
    * streamed). The consumer mounts this onto the client's own response.
    */
   async forward(path, body, signal) {
-    const res = await this.fetcher(`${this.baseUrl}${path}`, {
+    const cfg = this.getConfig();
+    const res = await this.fetcher(`${this._baseUrl(cfg)}${path}`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `${BEARER_PREFIX}${this.getConfig().apiKey}`,
-      },
+      headers: this._bearer(cfg),
       body: JSON.stringify(body),
       signal,
     });

@@ -8,6 +8,9 @@ packages/server/data/
 *.local.json
 !*.example.local.json
 
+# Auto-update state (shared lock + audit log) — machine-specific, never commit
+.localmodelrouter/
+
 # OS / editor noise
 .DS_Store
 Thumbs.db

@@ -30,14 +30,14 @@ const els = {
 async function api(path, options = {}) {
   const res = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...options });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error((body.error && body.error.message) || `HTTP ${res.status}`);
+  if (!res.ok) {
+    const msg =
+      typeof body.error === 'string'
+        ? body.error
+        : body.error && body.error.message;
+    throw new Error(msg || `HTTP ${res.status}`);
+  }
   return body;
-}
-
-function apiUrl() {
-  // The server URL others should use to access THIS node's models.
-  const port = location.port || '8090';
-  return `http://${location.hostname}:${port}`;
 }
 
 async function init() {
@@ -62,7 +62,7 @@ function showMain(status) {
   els.hostPort.textContent = status.hostPort || 8090;
   const serverUrl = status.serverPort ? `http://${status.serverIp}:${status.serverPort}` : `http://${status.serverIp}`;
   els.serverUrl.textContent = serverUrl;
-  els.shareUrl.textContent = apiUrl();
+  els.shareUrl.textContent = serverUrl;
   els.shareToken.textContent = `${serverUrl}/v1/messages` + (status.apiKey ? `  (token: ${status.apiKey}…)` : '');
   populateHosted(status.hostedModels);
   populateChatModels(status);
@@ -172,9 +172,24 @@ function renderModels(detected, hosted) {
 
 // ---- Chat ----------------------------------------------------------------
 
-function populateChatModels(status) {
-  // Use pooled models from the server if available; else hosted local models.
-  const models = (status.detected || []).map((m) => m.model);
+async function populateChatModels(status) {
+  // Prefer the router's pooled model list; fall back to locally detected ones.
+  let models = [];
+  try {
+    const res = await fetch('/v1/models');
+    if (res.ok) {
+      const body = await res.json();
+      models = (body.data || []).map((m) => m && m.id).filter(Boolean);
+    }
+  } catch {
+    /* fall back below */
+  }
+  if (models.length === 0) {
+    models = (status.detectedModels || []).map((m) => m && m.model).filter(Boolean);
+  }
+  models = [...new Set(models)];
+
+  const previous = els.chatModel.value;
   els.chatModel.innerHTML = '';
   if (models.length === 0) {
     const opt = document.createElement('option');
@@ -188,6 +203,7 @@ function populateChatModels(status) {
     opt.textContent = model;
     els.chatModel.appendChild(opt);
   }
+  if (previous && models.includes(previous)) els.chatModel.value = previous;
 }
 
 els.chatForm.addEventListener('submit', async (e) => {
@@ -201,7 +217,7 @@ els.chatForm.addEventListener('submit', async (e) => {
   try {
     await streamChat(model, content);
   } catch (err) {
-    appendChat('assistant', '', true, `\n[error] ${err.message}`);
+    appendChat('assistant', `[error] ${err.message}`);
   }
 });
 
@@ -209,11 +225,12 @@ async function streamChat(model, content) {
   const res = await fetch('/v1/messages', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model, messages: [{ role: 'user', content }] }),
+    body: JSON.stringify({ model, stream: true, messages: [{ role: 'user', content }] }),
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error((body.error && body.error.message) || `HTTP ${res.status}`);
+    const msg = typeof body.error === 'string' ? body.error : body.error && body.error.message;
+    throw new Error(msg || `HTTP ${res.status}`);
   }
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
@@ -231,18 +248,18 @@ async function streamChat(model, content) {
       if (data === '[DONE]' || data === '') continue;
       let evt;
       try { evt = JSON.parse(data); } catch { continue; }
-      if (evt.type === 'content_block_delta' && evt.delta && evt.delta.text_delta) {
-        out += evt.delta.text_delta;
+      if (evt.type === 'content_block_delta' && evt.delta && evt.delta.type === 'text_delta') {
+        out += evt.delta.text || '';
         setLastAssistant(out);
       }
     }
   }
 }
 
-function appendChat(role, text, isErr, append) {
+function appendChat(role, text) {
   const line = document.createElement('div');
   line.className = role;
-  line.innerHTML = `<strong>${role}:</strong> ${escapeHtml(text)}`;
+  line.innerHTML = `<strong>${escapeHtml(role)}:</strong> ${escapeHtml(text)}`;
   els.chatOutput.appendChild(line);
   els.chatOutput.scrollTop = els.chatOutput.scrollHeight;
 }
@@ -271,7 +288,10 @@ setInterval(async () => {
   try {
     const status = await api('/api/config/status');
     updateStatus(status);
-    if (!els.chatModel.options.length) populateChatModels(status);
+    const onlyPlaceholder =
+      els.chatModel.options.length === 1 &&
+      els.chatModel.options[0].textContent === 'no models';
+    if (els.chatModel.options.length === 0 || onlyPlaceholder) populateChatModels(status);
   } catch {
     /* ignore transient errors */
   }

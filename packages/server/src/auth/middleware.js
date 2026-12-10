@@ -8,23 +8,40 @@ const { verifyValue } = require('./auth');
  *
  * `requireBearer` authenticates model access and host registration (API token
  * in the `Authorization` header). `requireSession` authenticates the web
- * dashboard (signed session cookie). The same API token works for both.
+ * dashboard (signed session cookie). `requireAuth` accepts either, for routes
+ * used by both the dashboard and client nodes.
  */
 function buildMiddleware(store, sessionSecret) {
-  function requireBearer(req, res, next) {
+  function bearerUser(req) {
     const header = req.headers['authorization'] || '';
     const token = header.startsWith(BEARER_PREFIX)
       ? header.slice(BEARER_PREFIX.length).trim()
       : null;
-    if (!token) {
-      return res.status(401).json({ type: 'error', error: { message: 'missing API token', type: 'invalid_request_error' } });
-    }
+    if (!token) return null;
     const user = store.getUserByToken(token);
-    if (!user) {
-      return res.status(401).json({ type: 'error', error: { message: 'invalid API token', type: 'invalid_request_error' } });
+    if (!user) return null;
+    return { user, token };
+  }
+
+  function sessionUser(req) {
+    const cookie = req.cookies && req.cookies.lmr_session;
+    if (!cookie) return null;
+    const username = verifyValue(cookie, sessionSecret);
+    if (!username) return null;
+    const user = store.getUserByUsername(username);
+    if (!user) return null;
+    return { user, token: null };
+  }
+
+  function requireBearer(req, res, next) {
+    const auth = bearerUser(req);
+    if (!auth) {
+      const header = req.headers['authorization'] || '';
+      const message = header.startsWith(BEARER_PREFIX) ? 'invalid API token' : 'missing API token';
+      return res.status(401).json({ type: 'error', error: { message, type: 'invalid_request_error' } });
     }
-    req.user = user;
-    req.token = token;
+    req.user = auth.user;
+    req.token = auth.token;
     next();
   }
 
@@ -33,20 +50,29 @@ function buildMiddleware(store, sessionSecret) {
     if (!cookie) {
       return res.status(401).json({ type: 'error', error: { message: 'not signed in', type: 'invalid_request_error' } });
     }
-    const username = verifyValue(cookie, sessionSecret);
-    if (!username) {
+    const auth = sessionUser(req);
+    if (!auth) {
       return res.status(401).json({ type: 'error', error: { message: 'session expired', type: 'invalid_request_error' } });
     }
-    const user = store.getUserByUsername(username);
-    if (!user) {
-      return res.status(401).json({ type: 'error', error: { message: 'unknown user', type: 'invalid_request_error' } });
-    }
-    req.user = user;
+    req.user = auth.user;
     req.token = null;
     next();
   }
 
-  return { requireBearer, requireSession };
+  function requireAuth(req, res, next) {
+    const auth = bearerUser(req) || sessionUser(req);
+    if (!auth) {
+      return res.status(401).json({
+        type: 'error',
+        error: { message: 'authentication required', type: 'invalid_request_error' },
+      });
+    }
+    req.user = auth.user;
+    req.token = auth.token;
+    next();
+  }
+
+  return { requireBearer, requireSession, requireAuth };
 }
 
 module.exports = { buildMiddleware };

@@ -1,5 +1,6 @@
 'use strict';
 
+const path = require('path');
 const { loadConfig } = require('./config');
 const { createDataStore } = require('./datastore/datastore');
 const { Registry } = require('./registry/registry');
@@ -7,6 +8,7 @@ const { UsageLogger } = require('./usage/logger');
 const { createProxy } = require('./proxy/proxy');
 const { buildMiddleware } = require('./auth/middleware');
 const { createApp } = require('./app');
+const { createAutoUpdater } = require('@lmr/shared');
 
 function main() {
   const config = loadConfig();
@@ -40,6 +42,21 @@ function main() {
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
+
+  // Auto-update: check the remote every few minutes; on a new commit, close
+  // this process, pull + reinstall, and restart a fresh copy.
+  const updater = createAutoUpdater({
+    scriptPath: process.argv[1] ? path.resolve(process.argv[1]) : __filename,
+    onClose: (done) => {
+      clearInterval(sweep);
+      if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
+      server.close(() => {
+        if (done) done();
+        else process.exit(0);
+      });
+    },
+  });
+  updater.start();
 }
 
 main();

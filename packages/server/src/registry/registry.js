@@ -18,8 +18,8 @@ class Registry {
     return this.store.upsertHost(node);
   }
 
-  heartbeat(nodeId, models) {
-    return this.store.heartbeatHost(nodeId, { models });
+  heartbeat(nodeId, models, token) {
+    return this.store.heartbeatHost(nodeId, { models, token });
   }
 
   deactivate(nodeId) {
@@ -30,11 +30,19 @@ class Registry {
     this.store.deleteHost(nodeId);
   }
 
+  getHost(nodeId) {
+    return this.store.getHost(nodeId);
+  }
+
   prune() {
     return this.store.pruneStale(this.store.heartbeatTTL * 2);
   }
 
-  listHosts(onlineOnly = false) {
+  listHosts(options = false) {
+    // Accept both listHosts(true) and listHosts({ onlineOnly: true }). Passing
+    // an options object used to be treated as truthy, so callers asking for
+    // offline hosts still got only online ones.
+    const onlineOnly = typeof options === 'object' && options !== null ? !!options.onlineOnly : !!options;
     return this.store.listHosts({ onlineOnly });
   }
 

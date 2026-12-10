@@ -1,0 +1,479 @@
+'use strict';
+
+// Targeted unit tests for the fixes in this repo. Run with: node test/unit.js
+
+const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { execFileSync } = require('child_process');
+
+const { parseSSE, flushSSE, formatSSE } = require('../packages/shared/src/sse');
+const { createDataStore } = require('../packages/server/src/datastore/datastore');
+const { Registry } = require('../packages/server/src/registry/registry');
+const { UsageLogger } = require('../packages/server/src/usage/logger');
+const convert = require('../packages/server/src/proxy/convert');
+const { createAutoUpdater } = require('../packages/shared/src/auto-update');
+
+let passed = 0;
+let failed = 0;
+
+async function test(name, fn) {
+  try {
+    await fn();
+    passed++;
+    console.log(`  ✓ ${name}`);
+  } catch (err) {
+    failed++;
+    console.error(`  ✗ ${name}\n    ${err && err.stack ? err.stack.split('\n').slice(0, 4).join('\n    ') : err}`);
+  }
+}
+
+function tmpDir(prefix) {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+function rmrf(dir) {
+  try {
+    fs.rmSync(dir, { recursive: true, force: true });
+  } catch {
+    /* best effort */
+  }
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function waitFor(predicate, timeoutMs = 30000, stepMs = 100) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return true;
+    await sleep(stepMs);
+  }
+  return false;
+}
+
+function git(cwd, args) {
+  return execFileSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+  }).trim();
+}
+
+async function main() {
+  console.log('SSE parser');
+  await test('carries event names and data across chunk boundaries', () => {
+    const state = {};
+    let r = parseSSE('event: message_start\ndata: {"a":1}\n', state);
+    assert.strictEqual(r.events.length, 0);
+    r = parseSSE('\ndata: [DONE]\n\n', state);
+    assert.strictEqual(r.events.length, 2);
+    assert.strictEqual(r.events[0].event, 'message_start');
+    assert.strictEqual(r.events[0].data, '{"a":1}');
+    assert.strictEqual(r.events[1].event, null);
+    assert.strictEqual(r.events[1].data, '[DONE]');
+  });
+
+  await test('handles CRLF and multi-line data', () => {
+    const { events } = parseSSE('event: ping\r\ndata: one\r\ndata: two\r\n\r\n');
+    assert.strictEqual(events.length, 1);
+    assert.strictEqual(events[0].event, 'ping');
+    assert.strictEqual(events[0].data, 'one\ntwo');
+  });
+
+  await test('flushSSE dispatches an event with no trailing blank line', () => {
+    const state = {};
+    assert.strictEqual(parseSSE('data: {"x":1}', state).events.length, 0);
+    const events = flushSSE(state);
+    assert.strictEqual(events.length, 1);
+    assert.strictEqual(events[0].data, '{"x":1}');
+  });
+
+  await test('formatSSE emits event and data lines', () => {
+    assert.strictEqual(formatSSE({ a: 1 }, 'thing'), 'event: thing\ndata: {"a":1}\n\n');
+  });
+
+  console.log('Datastore / usage');
+  await test('token reset keeps the new token working and revokes the old one', () => {
+    const dir = tmpDir('lmr-store-');
+    try {
+      const store = createDataStore(dir);
+      const created = store.createUser({ username: 'alice' });
+      assert.ok(store.getUserByToken(created.token));
+      const reset = store.resetToken('alice');
+      assert.ok(store.getUserByToken(reset.token), 'new token must authenticate');
+      assert.strictEqual(store.getUserByToken(created.token), null, 'old token must be revoked');
+    } finally {
+      rmrf(dir);
+    }
+  });
+
+  await test('usage logger honors the requested limit', () => {
+    const dir = tmpDir('lmr-usage-');
+    try {
+      const store = createDataStore(dir);
+      const logger = new UsageLogger(store);
+      for (let i = 0; i < 5; i++) {
+        store.logUsage({ username: 'u', sequence: i, model: 'm', host: 'h' });
+      }
+      const rows = logger.list({}, 2);
+      assert.strictEqual(rows.length, 2);
+      assert.deepStrictEqual(rows.map((r) => r.sequence), [3, 4]);
+      assert.strictEqual(logger.list({ model: 'nope' }, 10).length, 0);
+    } finally {
+      rmrf(dir);
+    }
+  });
+
+  console.log('Registry');
+  await test('listHosts passes onlineOnly through for both call styles', () => {
+    const seen = [];
+    const registry = new Registry({
+      heartbeatTTL: 1000,
+      listHosts(opts) {
+        seen.push(opts);
+        return [];
+      },
+    });
+    registry.listHosts({ onlineOnly: false });
+    registry.listHosts({ onlineOnly: true });
+    registry.listHosts(true);
+    assert.deepStrictEqual(seen, [
+      { onlineOnly: false },
+      { onlineOnly: true },
+      { onlineOnly: true },
+    ]);
+  });
+
+  console.log('Protocol conversion');
+  await test('Anthropic request maps system, stop sequences, tools, and tool results', () => {
+    const req = convert.anthropicRequestToOpenAI({
+      model: 'm',
+      system: [{ type: 'text', text: 'sys' }],
+      max_tokens: 10,
+      stop_sequences: ['END'],
+      tools: [{ name: 't', description: 'd', input_schema: { type: 'object' } }],
+      tool_choice: { type: 'tool', name: 't' },
+      messages: [
+        { role: 'user', content: 'hi' },
+        {
+          role: 'assistant',
+          content: [
+            { type: 'text', text: 'ok' },
+            { type: 'tool_use', id: 'toolu_1', name: 't', input: { x: 1 } },
+          ],
+        },
+        {
+          role: 'user',
+          content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'result' }],
+        },
+      ],
+    });
+
+    assert.strictEqual(req.messages[0].role, 'system');
+    assert.strictEqual(req.messages[0].content, 'sys');
+    assert.deepStrictEqual(req.stop, ['END']);
+    assert.deepStrictEqual(req.tool_choice, { type: 'function', function: { name: 't' } });
+    const assistant = req.messages.find((m) => m.role === 'assistant');
+    assert.strictEqual(assistant.tool_calls.length, 1);
+    assert.strictEqual(assistant.tool_calls[0].id, 'toolu_1');
+    assert.strictEqual(assistant.tool_calls[0].type, 'function');
+    const toolMsg = req.messages.find((m) => m.role === 'tool');
+    assert.strictEqual(toolMsg.tool_call_id, 'toolu_1');
+    assert.strictEqual(toolMsg.content, 'result');
+  });
+
+  await test('streaming tool calls use distinct blocks and input_json_delta', () => {
+    const state = {};
+    const first = convert.openAIChunkToAnthropicEvents(
+      {
+        choices: [{
+          delta: {
+            tool_calls: [
+              { index: 0, id: 'call_a', type: 'function', function: { name: 'alpha', arguments: '{"x"' } },
+              { index: 1, id: 'call_b', type: 'function', function: { name: 'beta', arguments: '{"y"' } },
+            ],
+          },
+          finish_reason: null,
+        }],
+      },
+      state
+    );
+    const starts = first.filter((e) => e.type === 'content_block_start');
+    assert.strictEqual(starts.length, 2);
+    assert.deepStrictEqual(starts.map((e) => e.index), [1, 2]);
+    const deltas = first.filter((e) => e.type === 'content_block_delta');
+    assert.deepStrictEqual(deltas.map((e) => e.index), [1, 2]);
+    assert.ok(deltas.every((e) => e.delta.type === 'input_json_delta'));
+    assert.strictEqual(deltas[0].delta.partial_json, '{"x"');
+
+    const second = convert.openAIChunkToAnthropicEvents(
+      {
+        choices: [{
+          delta: {
+            tool_calls: [
+              { index: 0, function: { arguments: ':1}' } },
+              { index: 1, function: { arguments: ':2}' } },
+            ],
+          },
+          finish_reason: null,
+        }],
+      },
+      state
+    );
+    assert.strictEqual(second.filter((e) => e.type === 'content_block_start').length, 0, 'blocks must not reopen');
+
+    const final = convert.openAIChunkToAnthropicEvents(
+      {
+        choices: [{ delta: {}, finish_reason: 'tool_calls' }],
+        usage: { completion_tokens: 7 },
+      },
+      state
+    );
+    assert.deepStrictEqual(
+      final.filter((e) => e.type === 'content_block_stop').map((e) => e.index),
+      [0, 1, 2]
+    );
+    const messageDelta = final.find((e) => e.type === 'message_delta');
+    assert.strictEqual(messageDelta.delta.stop_reason, 'tool_use');
+    assert.strictEqual(messageDelta.usage.output_tokens, 7);
+    assert.ok(final.some((e) => e.type === 'message_stop'));
+  });
+
+  await test('aggregates streamed chunks into a single OpenAI completion', () => {
+    const completion = convert.aggregateOpenAIChunks(
+      [
+        {
+          id: 'chatcmpl-1',
+          model: 'm',
+          usage: { prompt_tokens: 3 },
+          choices: [{ delta: { role: 'assistant', content: 'he' }, finish_reason: null }],
+        },
+        { choices: [{ delta: { content: 'llo' }, finish_reason: null }] },
+        {
+          choices: [{ delta: {}, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 3, completion_tokens: 2 },
+        },
+      ],
+      'fallback'
+    );
+    assert.strictEqual(completion.object, 'chat.completion');
+    assert.strictEqual(completion.choices[0].message.content, 'hello');
+    assert.strictEqual(completion.choices[0].finish_reason, 'stop');
+    assert.strictEqual(completion.usage.prompt_tokens, 3);
+    assert.strictEqual(completion.usage.completion_tokens, 2);
+
+    const anthropic = convert.openAIResponseToAnthropic(completion);
+    assert.ok(anthropic.id.startsWith('msg_'));
+    assert.deepStrictEqual(anthropic.content, [{ type: 'text', text: 'hello' }]);
+    assert.strictEqual(anthropic.stop_reason, 'end_turn');
+  });
+
+  await test('aggregates fragmented tool-call arguments', () => {
+    const completion = convert.aggregateOpenAIChunks(
+      [
+        {
+          choices: [{
+            delta: {
+              tool_calls: [
+                { index: 0, id: 'call_1', function: { name: 'get_weather', arguments: '{"city":' } },
+              ],
+            },
+            finish_reason: null,
+          }],
+        },
+        {
+          choices: [{
+            delta: { tool_calls: [{ index: 0, function: { arguments: '"Paris"}' } }] },
+            finish_reason: 'tool_calls',
+          }],
+        },
+      ],
+      'm'
+    );
+    const call = completion.choices[0].message.tool_calls[0];
+    assert.strictEqual(call.id, 'call_1');
+    assert.strictEqual(call.function.name, 'get_weather');
+    assert.strictEqual(call.function.arguments, '{"city":"Paris"}');
+    assert.strictEqual(completion.choices[0].finish_reason, 'tool_calls');
+  });
+
+  console.log('Auto-update safety (regression: restart loop / fork bomb)');
+  await test('restarts exactly once after a real update, never loops', async () => {
+    const root = tmpDir('lmr-update-loop-');
+    try {
+      const remote = path.join(root, 'remote.git');
+      git(root, ['init', '--bare', '--initial-branch=main', remote]);
+
+      const seed = path.join(root, 'seed');
+      fs.mkdirSync(seed);
+      git(seed, ['init', '--initial-branch=main']);
+      git(seed, ['config', 'user.email', 't@example.com']);
+      git(seed, ['config', 'user.name', 'test']);
+      fs.writeFileSync(path.join(seed, 'package.json'), '{"name":"loop-test","version":"1.0.0"}\n');
+      const entrySource = (version) => `'use strict';
+// version ${version}
+const { createAutoUpdater } = require(${JSON.stringify(path.join(__dirname, '..', 'packages', 'shared', 'src', 'auto-update.js'))});
+const updater = createAutoUpdater({
+  scriptPath: __filename,
+  cwd: __dirname,
+  intervalMs: 700,
+  branch: 'main',
+  logFile: process.env.LMR_TEST_LOG,
+});
+updater.start();
+setTimeout(() => process.exit(0), 8000);
+`;
+      fs.writeFileSync(path.join(seed, 'entry.js'), entrySource(1));
+      git(seed, ['add', '.']);
+      git(seed, ['commit', '-m', 'v1']);
+      git(seed, ['remote', 'add', 'origin', remote]);
+      git(seed, ['push', '-u', 'origin', 'main']);
+
+      const work = path.join(root, 'work');
+      git(root, ['clone', remote, work]);
+
+      // Remote moves ahead: this is the commit the running process pulls.
+      fs.writeFileSync(path.join(seed, 'entry.js'), entrySource(2));
+      git(seed, ['commit', '-am', 'v2']);
+      git(seed, ['push', 'origin', 'main']);
+
+      const logFile = path.join(root, 'loop.log');
+      const parent = require('child_process').spawn(process.execPath, [path.join(work, 'entry.js')], {
+        cwd: work,
+        env: { ...process.env, LMR_TEST_LOG: logFile },
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      const parentExited = new Promise((resolve) => parent.on('exit', resolve));
+
+      const verified = await waitFor(() => {
+        try {
+          return fs.readFileSync(logFile, 'utf8').includes('restart verified');
+        } catch {
+          return false;
+        }
+      }, 30000);
+      await parentExited;
+      assert.ok(verified, 'the restarted child should verify the new HEAD');
+
+      // Give the child a few check cycles to (incorrectly) restart again.
+      await sleep(3000);
+      const logText = fs.readFileSync(logFile, 'utf8');
+      const restarts = (logText.match(/restarted as pid/g) || []).length;
+      assert.strictEqual(restarts, 1, `expected exactly one restart, got ${restarts}:\n${logText}`);
+      assert.ok(logText.includes('restart verified'), logText);
+      assert.strictEqual(git(work, ['rev-parse', 'HEAD']), git(seed, ['rev-parse', 'HEAD']));
+    } finally {
+      rmrf(root);
+    }
+  });
+
+  await test('never restarts when the tree is dirty or the branch diverged', async () => {
+    const root = tmpDir('lmr-update-');
+    const oldDryRun = process.env.LMR_AUTO_UPDATE_DRY_RUN;
+    process.env.LMR_AUTO_UPDATE_DRY_RUN = '1';
+    try {
+      const remote = path.join(root, 'remote.git');
+      git(root, ['init', '--bare', '--initial-branch=main', remote]);
+
+      const seed = path.join(root, 'seed');
+      fs.mkdirSync(seed);
+      git(seed, ['init', '--initial-branch=main']);
+      git(seed, ['config', 'user.email', 't@example.com']);
+      git(seed, ['config', 'user.name', 'test']);
+      fs.writeFileSync(path.join(seed, 'app.txt'), 'v1\n');
+      fs.writeFileSync(path.join(seed, 'package.json'), '{"name":"tmp","version":"1.0.0"}\n');
+      git(seed, ['add', '.']);
+      git(seed, ['commit', '-m', 'v1']);
+      git(seed, ['remote', 'add', 'origin', remote]);
+      git(seed, ['push', '-u', 'origin', 'main']);
+
+      const work = path.join(root, 'work');
+      git(root, ['clone', remote, work]);
+
+      // Remote moves ahead.
+      fs.writeFileSync(path.join(seed, 'app.txt'), 'v2\n');
+      git(seed, ['commit', '-am', 'v2']);
+      git(seed, ['push', 'origin', 'main']);
+
+      // Dirty tracked file: the updater must skip and must not restart.
+      fs.writeFileSync(path.join(work, 'app.txt'), 'local edits\n');
+      const logFile = path.join(root, 'update.log');
+      const updater = createAutoUpdater({
+        scriptPath: path.join(root, 'unused-entry.js'),
+        cwd: work,
+        intervalMs: 100000,
+        branch: 'main',
+        logFile,
+      });
+      updater.checkNow();
+      await sleep(300);
+      let logText = fs.readFileSync(logFile, 'utf8');
+      assert.ok(logText.includes('uncommitted changes'), 'expected dirty-tree skip');
+      assert.ok(!logText.includes('would restart'), 'must not restart from a dirty tree');
+
+      // Diverged (local commit not on the remote): also must not restart.
+      git(work, ['reset', '--hard', 'HEAD']);
+      fs.writeFileSync(path.join(work, 'app.txt'), 'v2\n');
+      git(work, ['add', 'app.txt']);
+      git(work, ['commit', '-m', 'local-only']);
+      const logFile2 = path.join(root, 'update2.log');
+      const updater2 = createAutoUpdater({
+        scriptPath: path.join(root, 'unused-entry.js'),
+        cwd: work,
+        intervalMs: 100000,
+        branch: 'main',
+        logFile: logFile2,
+      });
+      updater2.checkNow();
+      await sleep(300);
+      const logText2 = fs.readFileSync(logFile2, 'utf8');
+      assert.ok(logText2.includes('cannot fast-forward'), 'expected divergence skip');
+      assert.ok(!logText2.includes('would restart'), 'must not restart from a diverged branch');
+
+      // A clean fast-forward is still allowed exactly once (dry-run).
+      git(work, ['reset', '--hard', 'origin/main']);
+      fs.writeFileSync(path.join(seed, 'app.txt'), 'v3\n');
+      git(seed, ['commit', '-am', 'v3']);
+      git(seed, ['push', 'origin', 'main']);
+      const logFile3 = path.join(root, 'update3.log');
+      const updater3 = createAutoUpdater({
+        scriptPath: path.join(root, 'unused-entry.js'),
+        cwd: work,
+        intervalMs: 100000,
+        branch: 'main',
+        logFile: logFile3,
+      });
+      updater3.checkNow();
+      const restarted = await waitFor(() => {
+        try {
+          return fs.readFileSync(logFile3, 'utf8').includes('dry run: would restart');
+        } catch {
+          return false;
+        }
+      }, 30000);
+      assert.ok(restarted, 'a clean fast-forward should request one restart');
+      assert.strictEqual(git(work, ['rev-parse', 'HEAD']), git(seed, ['rev-parse', 'HEAD']));
+
+      // A second check must not request another restart.
+      const before = (fs.readFileSync(logFile3, 'utf8').match(/would restart/g) || []).length;
+      updater3.checkNow();
+      await sleep(500);
+      const after = (fs.readFileSync(logFile3, 'utf8').match(/would restart/g) || []).length;
+      assert.strictEqual(after, before, 'restart must happen at most once');
+    } finally {
+      if (oldDryRun === undefined) delete process.env.LMR_AUTO_UPDATE_DRY_RUN;
+      else process.env.LMR_AUTO_UPDATE_DRY_RUN = oldDryRun;
+      rmrf(root);
+    }
+  });
+
+  console.log(`\n${passed} passed, ${failed} failed`);
+  process.exit(failed > 0 ? 1 : 0);
+}
+
+main().catch((err) => {
+  console.error('unit test crashed:', err);
+  process.exit(1);
+});

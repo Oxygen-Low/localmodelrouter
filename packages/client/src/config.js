@@ -4,12 +4,7 @@ const os = require('os');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const {
-  DEFAULT_CLIENT_PORT,
-  DEFAULT_OLLAMA_URL,
-  REACHABILITY_TIMEOUT_MS,
-  REACHABILITY_INTERVAL_MS,
-} = require('@lmr/shared');
+const { DEFAULT_OLLAMA_URL } = require('@lmr/shared');
 
 /**
  * Client configuration, persisted to a local JSON file on disk (the source of
@@ -27,6 +22,7 @@ function defaultConfig() {
     ollamaUrl: DEFAULT_OLLAMA_URL,
     unslothUrl: null,
     apiKey: null, // server token, from sign-in
+    hostedModels: [], // [{ model, backend, backendUrl }] persisted across restarts
   };
 }
 

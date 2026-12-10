@@ -130,7 +130,7 @@ function renderUsage(logs) {
       <td>${escapeAttr(log.format || '—')}</td>
       <td>${log.input_tokens ?? '—'}</td>
       <td>${log.size ?? '—'}</td>
-      <td>${log.status}</td>`;
+      <td>${escapeHtml(log.status ?? '—')}</td>`;
     els.usageBody.appendChild(tr);
   }
 }

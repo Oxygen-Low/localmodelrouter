@@ -22,114 +22,218 @@ function createHostBackend(modelMap, getConfig) {
     const body = req.body || {};
     const target = modelMap.get(body.model);
     if (!target) {
-      return res.status(404).json({ error: { message: `model "${body.model}" is not hosted on this node`, type: 'invalid_request_error' } });
+      return res.status(404).json({
+        error: { message: `model "${body.model}" is not hosted on this node`, type: 'invalid_request_error' },
+      });
     }
     try {
-      if (target.backend === 'ollama') return forwardOllama(target, body, res);
-      if (target.backend === 'unsloth') return forwardUnsloth(target, body, res);
+      // These are async: they must be awaited, otherwise a mid-stream failure
+      // escapes this try/catch as an unhandled rejection and crashes Node.
+      if (target.backend === 'ollama') return await forwardOllama(target, body, res);
+      if (target.backend === 'unsloth') return await forwardUnsloth(target, body, res);
       return res.status(501).json({ error: { message: `unsupported backend ${target.backend}` } });
     } catch (err) {
-      if (!res.headersSent) res.status(502).json({ error: { message: err.message } });
-      else res.end();
+      if (!res.headersSent) {
+        res.status(502).json({ error: { message: err.message || 'host backend failed' } });
+      } else if (!res.writableEnded) {
+        res.end();
+      }
+      return;
     }
   };
 }
 
+function writeChunk(res, text) {
+  if (res.writableEnded || res.destroyed) return;
+  res.write(text);
+}
+
+function failJson(res, status, message, detail) {
+  if (res.headersSent) {
+    writeChunk(res, formatSSE({ error: { message, type: 'upstream_error' } }));
+    if (!res.writableEnded) res.end();
+    return;
+  }
+  res.status(status).json({ error: { message, ...(detail ? { detail } : {}) } });
+}
+
 async function forwardOllama(target, body, res) {
-  res.setHeader('Content-Type', 'text/event-stream');
-  res.setHeader('Cache-Control', 'no-cache');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), HOST_TIMEOUT_MS);
-
-  let r;
   try {
-    r = await fetch(`${target.backendUrl.replace(/\/$/, '')}/api/chat`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...body, stream: true }),
-      signal: controller.signal,
-    });
-  } catch (err) {
-    if (err.name === 'AbortError') return res.end();
-    if (!res.headersSent) return res.status(502).json({ error: { message: err.message } });
-    return res.end();
-  }
+    let r;
+    try {
+      r = await fetch(`${target.backendUrl.replace(/\/$/, '')}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...body, stream: true }),
+        signal: controller.signal,
+      });
+    } catch (err) {
+      if (err.name === 'AbortError') return failJson(res, 504, 'ollama request timed out');
+      return failJson(res, 502, `ollama unreachable: ${err.message}`);
+    }
 
-  const reader = r.body.getReader();
-  const decoder = new TextDecoder();
-  let buf = '';
-  let sentFinish = false;
+    if (!r.ok) {
+      const detail = await r.text().catch(() => '');
+      return failJson(res, 502, `ollama returned ${r.status}`, detail.slice(0, 500));
+    }
+    if (!r.body) return failJson(res, 502, 'ollama returned an empty response');
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buf += decoder.decode(value, { stream: true });
-    const parts = buf.split('\n');
-    buf = parts.pop();
-    for (const line of parts) {
-      if (!line.trim()) continue;
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache');
+    if (typeof res.flushHeaders === 'function') res.flushHeaders();
+
+    const reader = r.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    let sentFinish = false;
+    let toolCallId = 0;
+
+    const emit = (delta, finishReason) => {
+      writeChunk(
+        res,
+        formatSSE({
+          id: body.model,
+          object: 'chat.completion.chunk',
+          choices: [{ index: 0, delta, finish_reason: finishReason }],
+        })
+      );
+    };
+
+    const handleLine = (raw) => {
+      const line = raw.trim();
+      if (!line) return;
       let obj;
       try {
         obj = JSON.parse(line);
       } catch {
-        continue;
+        return;
+      }
+      if (obj.error) {
+        writeChunk(res, formatSSE({ error: { message: String(obj.error), type: 'upstream_error' } }));
+        return;
       }
       if (obj.done) {
+        if (obj.message) emitMessage(obj.message);
         const usage = obj.usage
-          ? { usage: { prompt_tokens: obj.usage.prompt_tokens || 0, completion_tokens: obj.usage.completion_tokens || 0 } }
-          : undefined;
-        res.write(formatSSE({ id: body.model, object: 'chat.completion.chunk', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], ...usage }));
+          ? {
+              usage: {
+                prompt_tokens: obj.usage.prompt_tokens || 0,
+                completion_tokens: obj.usage.completion_tokens || 0,
+              },
+            }
+          : {};
+        writeChunk(
+          res,
+          formatSSE({
+            id: body.model,
+            object: 'chat.completion.chunk',
+            choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
+            ...usage,
+          })
+        );
         sentFinish = true;
-      } else if (obj.message) {
-        res.write(formatSSE({ id: body.model, object: 'chat.completion.chunk', choices: [{ index: 0, delta: { content: obj.message.content || '' }, finish_reason: null }] }));
+        return;
       }
+      if (obj.message) emitMessage(obj.message);
+    };
+
+    const emitMessage = (message) => {
+      const delta = {};
+      if (typeof message.content === 'string' && message.content.length) delta.content = message.content;
+      if (Array.isArray(message.tool_calls) && message.tool_calls.length) {
+        delta.tool_calls = message.tool_calls.map((tc) => {
+          const fn = tc.function || {};
+          return {
+            index: toolCallId++,
+            id: tc.id || `call_${toolCallId}`,
+            type: 'function',
+            function: {
+              name: fn.name || '',
+              arguments: typeof fn.arguments === 'string'
+                ? fn.arguments
+                : JSON.stringify(fn.arguments || {}),
+            },
+          };
+        });
+      }
+      if (Object.keys(delta).length > 0) emit(delta, null);
+    };
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const parts = buf.split('\n');
+      buf = parts.pop();
+      for (const line of parts) handleLine(line);
     }
+    buf += decoder.decode();
+    // Flush a final NDJSON line that had no trailing newline.
+    if (buf.trim()) handleLine(buf);
+
+    if (!sentFinish) emit({}, 'stop');
+    writeChunk(res, formatSSE('[DONE]'));
+    if (!res.writableEnded) res.end();
+  } finally {
+    clearTimeout(timer);
   }
-  if (!sentFinish) res.write(formatSSE({ id: body.model, object: 'chat.completion.chunk', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }));
-  res.write(formatSSE('[DONE]'));
-  res.end();
-  clearTimeout(timer);
 }
 
 async function forwardUnsloth(target, body, res) {
-  res.setHeader('Content-Type', 'text/event-stream');
-  res.setHeader('Cache-Control', 'no-cache');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), HOST_TIMEOUT_MS);
-
-  let r;
   try {
-    r = await fetch(`${target.backendUrl.replace(/\/$/, '')}/v1/chat/completions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...body, stream: true }),
-      signal: controller.signal,
-    });
-  } catch (err) {
-    clearTimeout(timer);
-    if (err.name === 'AbortError') return res.end();
-    if (!res.headersSent) return res.status(502).json({ error: { message: err.message } });
-    return res.end();
-  }
-
-  res.status(r.ok ? r.status : 502);
-  // Unsloth proxies the model name unchanged, so pass through the SSE body.
-  const reader = r.body.getReader();
-  const decoder = new TextDecoder();
-  let buf = '';
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buf += decoder.decode(value, { stream: true });
-    const parts = buf.split('\n');
-    buf = parts.pop();
-    for (const line of parts) {
-      if (line.startsWith('data:')) res.write(line + '\n\n');
+    let r;
+    try {
+      r = await fetch(`${target.backendUrl.replace(/\/$/, '')}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...body, stream: true }),
+        signal: controller.signal,
+      });
+    } catch (err) {
+      if (err.name === 'AbortError') return failJson(res, 504, 'unsloth request timed out');
+      return failJson(res, 502, `unsloth unreachable: ${err.message}`);
     }
+
+    if (!r.ok) {
+      const detail = await r.text().catch(() => '');
+      let parsed = null;
+      try { parsed = JSON.parse(detail); } catch { /* plain text */ }
+      return failJson(
+        res,
+        r.status,
+        (parsed && parsed.error && (parsed.error.message || parsed.error)) || `unsloth returned ${r.status}`,
+        parsed ? undefined : detail.slice(0, 500)
+      );
+    }
+
+    res.status(r.status || 200);
+    const contentType = r.headers.get('content-type');
+    if (contentType) res.setHeader('Content-Type', contentType);
+    res.setHeader('Cache-Control', 'no-cache');
+    if (typeof res.flushHeaders === 'function') res.flushHeaders();
+
+    if (!r.body) {
+      if (!res.writableEnded) res.end();
+      return;
+    }
+
+    // Pass the SSE bytes through unchanged. Re-serialising individual data
+    // lines used to drop `event:` lines (breaking Anthropic clients) and any
+    // comment/keep-alive frames.
+    const reader = r.body.getReader();
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!res.writableEnded && !res.destroyed) res.write(Buffer.from(value));
+    }
+    if (!res.writableEnded) res.end();
+  } finally {
+    clearTimeout(timer);
   }
-  if (buf.startsWith('data:')) res.write(buf + '\n\n');
-  res.end();
-  clearTimeout(timer);
 }
 
 module.exports = { createHostBackend };

@@ -50,8 +50,10 @@ function verifyValue(signed, secret) {
   const timestamp = head.slice(0, firstDot);
   const value = head.slice(firstDot + 1);
   if (!/^\d+$/.test(timestamp)) return null;
-  // Reject if the signature is older than 30 days (stale session guard).
-  if (Date.now() - Number(timestamp) > 30 * 24 * 60 * 60 * 1000) return null;
+  // Reject stale sessions, and timestamps unreasonably far in the future.
+  const issuedAt = Number(timestamp);
+  if (Date.now() - issuedAt > 30 * 24 * 60 * 60 * 1000) return null;
+  if (issuedAt - Date.now() > 5 * 60 * 1000) return null;
   const expected = crypto
     .createHmac('sha256', secret)
     .update(`${timestamp}.${value}`)

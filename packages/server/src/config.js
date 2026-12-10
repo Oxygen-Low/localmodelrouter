@@ -33,13 +33,21 @@ function fsSyncMkdir(dir) {
 
 function readOrCreateSecret(file) {
   try {
-    return fs.readFileSync(file, 'utf8').trim();
+    const existing = fs.readFileSync(file, 'utf8').trim();
+    if (existing) return existing;
+    // Empty/whitespace-only secret file: regenerate instead of signing all
+    // sessions with an empty HMAC key.
   } catch {
-    const secret = crypto.randomBytes(48).toString('hex');
-    fs.writeFileSync(file, secret);
-    fs.chmodSync(file, 0o600);
-    return secret;
+    // fall through to create
   }
+  const secret = crypto.randomBytes(48).toString('hex');
+  fs.writeFileSync(file, secret);
+  try {
+    fs.chmodSync(file, 0o600);
+  } catch {
+    // chmod is best-effort (e.g. some Windows/network filesystems).
+  }
+  return secret;
 }
 
 module.exports = { loadConfig };

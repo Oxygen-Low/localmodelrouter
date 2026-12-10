@@ -154,6 +154,9 @@ class JSONStore {
     const token = this._mintToken();
     this.tokenIndex.delete(user.tokenHash);
     user.tokenHash = this._hashToken(token);
+    // Keep the lookup index in sync with the new hash; without this the new
+    // token would never authenticate (and the old one is already revoked).
+    this.tokenIndex.set(user.tokenHash, user.username);
     this._persist();
     return { username, token };
   }
@@ -173,6 +176,7 @@ class JSONStore {
     const host = {
       id: existing ? existing.id : crypto.randomUUID(),
       nodeId: node.nodeId,
+      username: node.username || (existing && existing.username) || null,
       host: node.host,
       port: node.port,
       token: node.token,
@@ -186,11 +190,15 @@ class JSONStore {
     return host;
   }
 
-  heartbeatHost(nodeId, { models } = {}) {
+  heartbeatHost(nodeId, { models, token } = {}) {
     const host = this.hosts[nodeId];
     if (!host) return null;
     host.lastHeartbeat = new Date().toISOString();
     if (Array.isArray(models)) host.models = models;
+    // The heartbeat is authenticated with the node's current token; store it
+    // so a token reset heals the registration instead of leaving the server
+    // forwarding with a revoked one.
+    if (typeof token === 'string' && token) host.token = token;
     host.status = 'online';
     this._persist();
     return host;
@@ -214,6 +222,9 @@ class JSONStore {
   }
 
   _isOnline(host, ttlMs) {
+    // An explicitly deactivated host (e.g. after a rejected token) stays
+    // offline until its next heartbeat marks it online again.
+    if (host.status === 'offline') return false;
     const last = Date.parse(host.lastHeartbeat) || 0;
     return this._now() - last < ttlMs;
   }
@@ -274,7 +285,8 @@ class JSONStore {
     if (model) rows = rows.filter((r) => r.model === model);
     if (host) rows = rows.filter((r) => r.host === host);
     if (username) rows = rows.filter((r) => r.username === username);
-    return rows.slice(-limit);
+    const n = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 200;
+    return rows.slice(-n);
   }
 }
 

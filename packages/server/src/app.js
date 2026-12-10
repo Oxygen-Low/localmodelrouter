@@ -2,8 +2,8 @@
 
 const path = require('path');
 const express = require('express');
-const { buildMiddleware } = require('./auth/middleware');
-const { hashPassword, signValue, verifyValue } = require('./auth/auth');
+const { sendStaticFile } = require('@lmr/shared');
+const { hashPassword, signValue } = require('./auth/auth');
 const { createProxy } = require('./proxy/proxy');
 const { UsageLogger } = require('./usage/logger');
 const { Registry } = require('./registry/registry');
@@ -15,7 +15,13 @@ function parseCookies(req) {
     const idx = part.indexOf('=');
     if (idx === -1) continue;
     const key = part.slice(0, idx).trim();
-    cookies[key] = decodeURIComponent(part.slice(idx + 1).trim());
+    const raw = part.slice(idx + 1).trim();
+    try {
+      cookies[key] = decodeURIComponent(raw);
+    } catch {
+      // Malformed percent-encoding must not crash the request pipeline.
+      cookies[key] = raw;
+    }
   }
   return cookies;
 }
@@ -94,33 +100,60 @@ function createApp({ store, registry, usageLogger, proxy, middleware, sessionSec
 
   app.post('/api/hosts', middleware.requireBearer, (req, res) => {
     const { host, port, models, nodeId } = req.body || {};
-    if (!host || !port || !Array.isArray(models)) {
-      return res.status(400).json({ error: { message: 'host, port, and models are required' } });
+    const portNum = parseInt(port, 10);
+    if (
+      !host ||
+      typeof host !== 'string' ||
+      !Number.isInteger(portNum) ||
+      portNum < 1 ||
+      portNum > 65535 ||
+      !Array.isArray(models)
+    ) {
+      return res.status(400).json({ error: { message: 'host, a valid port, and models are required' } });
+    }
+    const id = typeof nodeId === 'string' && nodeId.trim() ? nodeId.trim() : req.user.username;
+    const existing = registry.getHost(id);
+    if (existing && existing.username && existing.username !== req.user.username) {
+      return res.status(409).json({ error: { message: 'nodeId is already registered by another user' } });
     }
     const node = {
-      nodeId: nodeId || req.user.username,
+      nodeId: id,
+      username: req.user.username,
       host,
-      port: parseInt(port, 10),
+      port: portNum,
       token: req.token,
-      models,
+      models: models.filter((m) => m && typeof m.model === 'string'),
     };
     const saved = registry.registerHost(node);
     return res.json({ id: saved.id, nodeId: saved.nodeId });
   });
 
   app.post('/api/hosts/:id/heartbeat', middleware.requireBearer, (req, res) => {
-    const saved = registry.heartbeat(req.params.id, (req.body || {}).models);
+    const existing = registry.getHost(req.params.id);
+    if (!existing) return res.status(404).json({ error: { message: 'unknown host' } });
+    if (existing.username && existing.username !== req.user.username) {
+      return res.status(403).json({ error: { message: 'host belongs to another user' } });
+    }
+    const models = (req.body || {}).models;
+    const saved = registry.heartbeat(req.params.id, Array.isArray(models) ? models.filter((m) => m && typeof m.model === 'string') : undefined, req.token);
     if (!saved) return res.status(404).json({ error: { message: 'unknown host' } });
     return res.json({ status: 'ok' });
   });
 
-  app.post('/api/hosts/:id/deregister', middleware.requireSession, (req, res) => {
+  app.post('/api/hosts/:id/deregister', middleware.requireAuth, (req, res) => {
+    const existing = registry.getHost(req.params.id);
+    if (!existing) return res.json({ ok: true });
+    if (existing.username && existing.username !== req.user.username) {
+      return res.status(403).json({ error: { message: 'host belongs to another user' } });
+    }
     registry.remove(req.params.id);
     return res.json({ ok: true });
   });
 
-  app.get('/api/hosts', middleware.requireSession, (req, res) => {
-    return res.json({ hosts: registry.listHosts({ onlineOnly: false }) });
+  app.get('/api/hosts', middleware.requireAuth, (req, res) => {
+    // Strip credentials before returning hosts to dashboards/clients.
+    const hosts = registry.listHosts({ onlineOnly: false }).map(({ token, ...safe }) => safe);
+    return res.json({ hosts });
   });
 
   // ---- Usage -------------------------------------------------------------
@@ -142,7 +175,9 @@ function createApp({ store, registry, usageLogger, proxy, middleware, sessionSec
 
   app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'static', 'index.html')));
   app.get('/static/*', (req, res) => {
-    res.sendFile(path.join(__dirname, 'static', req.params[0] || 'dashboard.js'));
+    if (!sendStaticFile(res, path.join(__dirname, 'static'), req.params[0], 'dashboard.js')) {
+      res.status(404).json({ error: { message: 'not found' } });
+    }
   });
 
   // ---- Error handler -----------------------------------------------------
@@ -152,9 +187,10 @@ function createApp({ store, registry, usageLogger, proxy, middleware, sessionSec
   app.use((err, req, res, next) => {
     const status = err && err.status ? err.status : 500;
     if (res.headersSent) {
-      console.error('[app] error after response sent:', err && err.message);
+      console.error('[app] error after response sent:', err && err.stack ? err.stack : err);
       return;
     }
+    if (status >= 500) console.error('[app] request failed:', err && err.stack ? err.stack : err);
     res.status(status).json({
       type: 'error',
       error: { type: 'upstream_error', message: (err && err.message) || 'internal error' },

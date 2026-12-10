@@ -46,7 +46,7 @@ class RegistrySync {
       this.modelMap.delete(model);
     }
     // Persist the advertised model set so it survives restarts.
-    this.saveConfig(this.getConfig());
+    this.saveConfig({ ...this.getConfig(), hostedModels: this.currentModels() });
     try {
       await this.register();
     } catch (err) {
@@ -61,6 +61,16 @@ class RegistrySync {
         await this.serverClient.heartbeat(this.currentModels());
       } catch (err) {
         this.serverClient.lastError = err.message;
+        // The server may have pruned our registration while we were offline
+        // (or restarted with a fresh data dir); re-register on 404 instead of
+        // heartbeating a record that no longer exists forever.
+        if (err.status === 404) {
+          try {
+            await this.register();
+          } catch (registerErr) {
+            this.serverClient.lastError = registerErr.message;
+          }
+        }
       }
     }, this.heartbeatMs);
     this.heartbeat.unref();

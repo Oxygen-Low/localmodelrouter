@@ -1,6 +1,6 @@
 'use strict';
 
-const { loadConfig, saveConfig, detectLocalIp } = require('./config');
+const { loadConfig, saveConfig, detectLocalIp, generateNodeId } = require('./config');
 const { ServerClient } = require('./server-client');
 const { RegistrySync } = require('./registry-sync');
 const { createHostBackend } = require('./host-backend');
@@ -8,13 +8,21 @@ const { createConsumer } = require('./consumer');
 const { createApp } = require('./app');
 const { probeUnsloth, testUnslothUrl } = require('./autodetect/unsloth');
 const { detectOllama } = require('./autodetect/ollama');
-const { REACHABILITY_INTERVAL_MS } = require('@lmr/shared');
+const path = require('path');
+const { REACHABILITY_INTERVAL_MS, DEFAULT_CLIENT_PORT, createAutoUpdater } = require('@lmr/shared');
 
 function main() {
   let cfg = loadConfig();
   if (!cfg.hostIp) cfg.hostIp = detectLocalIp();
 
   const modelMap = new Map();
+  // Restore models the user chose to host in a previous run, so a restart
+  // keeps advertising them instead of silently dropping out of the pool.
+  for (const m of Array.isArray(cfg.hostedModels) ? cfg.hostedModels : []) {
+    if (m && typeof m.model === 'string' && m.backend && m.backendUrl) {
+      modelMap.set(m.model, { backend: m.backend, backendUrl: m.backendUrl });
+    }
+  }
   const autodetect = {
     detected: [],
     ollama: detectOllama,
@@ -49,7 +57,7 @@ function main() {
     consumer,
   });
 
-  const port = cfg.hostPort || 8090;
+  const port = cfg.hostPort || DEFAULT_CLIENT_PORT;
   cfg.hostPort = port;
   saveConfig(cfg);
   const server = app.listen(port, () => {
@@ -59,6 +67,32 @@ function main() {
       console.log(`[client] server: http://${cfg.serverIp}${cfg.serverPort ? ':' + cfg.serverPort : ''}`);
     } else {
       console.log(`[client] no server configured — open http://localhost:${port} to connect.`);
+    }
+
+    // Reconnect using saved credentials. Previously registration/heartbeat only
+    // started from the web form, so a restarted client never re-joined the pool.
+    if (cfg.serverIp && cfg.apiKey) {
+      registrySync.start();
+      const register = () =>
+        registrySync.register().catch((err) => {
+          serverClient.lastError = err.message;
+          if (err.status === 409) {
+            // The stored nodeId is owned by a different account (e.g. the
+            // config was copied or written before an account switch). Mint a
+            // fresh identity and retry once instead of failing forever.
+            cfg = { ...cfg, nodeId: generateNodeId() };
+            saveConfig(cfg);
+            return registrySync.register().catch((retryErr) => {
+              serverClient.lastError = retryErr.message;
+              console.error('[client] initial registration failed:', retryErr.message);
+            });
+          }
+          console.error('[client] initial registration failed:', err.message);
+          return null;
+        });
+      serverClient
+        .checkReachable()
+        .then((ok) => (ok ? register() : null));
     }
   });
 
@@ -80,6 +114,22 @@ function main() {
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
+
+  // Auto-update: check the remote every few minutes; on a new commit, close
+  // this process, pull + reinstall, and restart a fresh copy.
+  const updater = createAutoUpdater({
+    scriptPath: process.argv[1] ? path.resolve(process.argv[1]) : __filename,
+    onClose: (done) => {
+      clearInterval(reachability);
+      registrySync.stop();
+      if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
+      server.close(() => {
+        if (done) done();
+        else process.exit(0);
+      });
+    },
+  });
+  updater.start();
 }
 
 main();

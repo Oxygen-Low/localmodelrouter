@@ -17,8 +17,13 @@ class UsageLogger {
     });
   }
 
-  list(filters, limit) {
-    return this.store.listUsage(filters, limit);
+  list(filters = {}, limit) {
+    // listUsage takes a single options object; passing limit separately used
+    // to be silently ignored, so the dashboard always got 200 rows.
+    return this.store.listUsage({
+      ...filters,
+      ...(Number.isFinite(limit) && limit > 0 ? { limit } : {}),
+    });
   }
 }
 
