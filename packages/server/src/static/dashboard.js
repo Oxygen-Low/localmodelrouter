@@ -700,7 +700,7 @@ async function refresh() {
   try {
     const [hostsRes, usageRes] = await Promise.all([
       api('/api/hosts'),
-      api('/api/usage?limit=200'),
+      api('/api/usage?limit=10'),
     ]);
     const hosts = hostsRes.hosts || [];
     renderModels(hosts);

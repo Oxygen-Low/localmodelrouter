@@ -23,6 +23,7 @@ function secretsMatch(provided, expected) {
 const { createProxy } = require('./proxy/proxy');
 const { UsageLogger } = require('./usage/logger');
 const { Registry } = require('./registry/registry');
+const { USAGE_LOG_LIMIT } = require('./datastore/store-json');
 
 function parseCookies(req) {
   const header = req.headers.cookie || '';
@@ -191,7 +192,9 @@ function createApp({ store, registry, usageLogger, proxy, middleware, sessionSec
 
   app.get('/api/usage', middleware.requireSession, (req, res) => {
     const { model, host, username, limit } = req.query;
-    return res.json({ logs: usageLogger.list({ model, host, username }, parseInt(limit, 10) || 200) });
+    // At most USAGE_LOG_LIMIT rows are ever kept/returned, so this default is
+    // a ceiling the store enforces regardless.
+    return res.json({ logs: usageLogger.list({ model, host, username }, parseInt(limit, 10) || USAGE_LOG_LIMIT) });
   });
 
   // In-flight ("active") requests, so the dashboard can show what is currently

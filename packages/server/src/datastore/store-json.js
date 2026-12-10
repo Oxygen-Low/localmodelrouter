@@ -4,6 +4,10 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
+// Cap on how many usage records are held in memory and returned/queried. Kept
+// small so the "who used what" trail never grows without bound.
+const USAGE_LOG_LIMIT = 10;
+
 /**
  * JSON-file-backed DataStore.
  *
@@ -24,7 +28,7 @@ class JSONStore {
     this.tokenIndex = new Map(); // tokenHash -> username
     this.hosts = {}; // nodeId -> host
     this.usage = []; // in-memory ring of usage entries
-    this.usageRingSize = 5000;
+    this.usageRingSize = USAGE_LOG_LIMIT;
 
     this.usersFile = path.join(dataDir, 'users.json');
     this.hostsFile = path.join(dataDir, 'hosts.json');
@@ -267,25 +271,44 @@ class JSONStore {
       timestamp: new Date().toISOString(),
       ...entry,
     };
+    let trimmed = false;
     this.usage.push(record);
     if (this.usage.length > this.usageRingSize) {
       this.usage.splice(0, this.usage.length - this.usageRingSize);
+      trimmed = true;
     }
-    // Persist only the new line (append-only).
+    // Persist at most USAGE_LOG_LIMIT records so neither the in-memory ring nor
+    // the on-disk log grows without bound. While under the cap we append just the
+    // new line (append-only). Once we hit the cap we rewrite the file from the
+    // already-trimmed in-memory ring, keeping disk and memory in lockstep.
     try {
-      fs.appendFileSync(this.usageFile, JSON.stringify(record) + '\n');
+      if (trimmed) {
+        this._writeUsageFile();
+      } else {
+        fs.appendFileSync(this.usageFile, JSON.stringify(record) + '\n');
+      }
     } catch (err) {
-      console.error(`[store] failed to append usage: ${err.message}`);
+      console.error(`[store] failed to persist usage: ${err.message}`);
     }
     return record;
   }
 
-  listUsage({ model, host, username, limit = 200 } = {}) {
+  // Overwrite usage.jsonl with the current (already size-capped) in-memory ring,
+  // one JSON record per line. Uses the atomic temp+rename write like the other
+  // store files so a crash mid-write can't leave a truncated log behind.
+  _writeUsageFile() {
+    this._atomicWrite(
+      this.usageFile,
+      this.usage.map((r) => JSON.stringify(r)).join('\n') + '\n'
+    );
+  }
+
+  listUsage({ model, host, username, limit = USAGE_LOG_LIMIT } = {}) {
     let rows = this.usage;
     if (model) rows = rows.filter((r) => r.model === model);
     if (host) rows = rows.filter((r) => r.host === host);
     if (username) rows = rows.filter((r) => r.username === username);
-    const n = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 200;
+    const n = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : USAGE_LOG_LIMIT;
     // Newest first: the dashboard lists recent activity at the top, and the
     // in-memory `usage` array is append-ordered, so the most recent records
     // are at the end. Slice the newest `n`, then reverse them.
@@ -293,4 +316,4 @@ class JSONStore {
   }
 }
 
-module.exports = { JSONStore };
+module.exports = { JSONStore, USAGE_LOG_LIMIT };
