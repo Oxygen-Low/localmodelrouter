@@ -1,6 +1,7 @@
 'use strict';
 
 const { BACKEND_UNSLOTH, UNSLOTH_CANDIDATE_PORTS, UNSLOTH_PROBE_TIMEOUT_MS } = require('@lmr/shared');
+const { probeOpenAICompatible, normalizeBaseUrl, fetchWithTimeout } = require('./openai-compat');
 
 /**
  * Detect an Unsloth (OpenAI-compatible) inference server.
@@ -71,6 +72,8 @@ async function probeUnsloth(options = {}, portsArg, timeoutArg) {
   };
 }
 
+// Candidate ports for Unsloth autodetect: the UNSLOTH_DESKTOP_PORT env override
+// first, then the shared candidate list (deduped).
 function candidatePorts(ports) {
   const list = [];
   const envPort = parseInt(process.env.UNSLOTH_DESKTOP_PORT, 10);
@@ -81,61 +84,13 @@ function candidatePorts(ports) {
   return list;
 }
 
-function normalizeBaseUrl(url) {
-  let base = String(url || '').trim().replace(/\/+$/, '');
-  if (!/^https?:\/\//i.test(base)) base = `http://${base}`;
-  return base;
-}
-
-async function fetchWithTimeout(url, options, timeoutMs) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetch(url, { ...options, signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/**
- * Probe one base URL. Returns null when nothing Unsloth-like answers.
- */
 async function probeTarget(baseUrl, timeoutMs, apiKey) {
-  const headers = apiKey ? { Authorization: `Bearer ${apiKey}` } : {};
-  let res;
-  try {
-    res = await fetchWithTimeout(`${baseUrl}/v1/models`, { headers }, timeoutMs);
-  } catch {
-    return null;
-  }
-
-  if (res.ok) {
-    let data = {};
-    try {
-      data = await res.json();
-    } catch {
-      /* malformed body: still a valid Unsloth endpoint, just no models */
-    }
-    const list = Array.isArray(data.data) ? data.data : Array.isArray(data.models) ? data.models : [];
-    return {
-      url: baseUrl,
-      models: list
-        .map((m) => ({
-          model: typeof m === 'string' ? m : m && (m.id || m.name),
-          loaded: m && typeof m === 'object' ? m.loaded : undefined,
-        }))
-        .filter((m) => m.model),
-    };
-  }
-
-  // Unsloth requires a bearer token for its API. A 401/403 is only meaningful
-  // if the service is actually Unsloth (other local servers also answer 401).
-  if (res.status === 401 || res.status === 403) {
-    if (await looksLikeUnsloth(baseUrl, timeoutMs)) {
-      return { url: baseUrl, models: [], needsKey: true };
-    }
-  }
-  return null;
+  const result = await probeOpenAICompatible(baseUrl, apiKey, timeoutMs);
+  if (!result) return null;
+  // A 401/403 could be Unsloth or any local server. Confirm it is Unsloth
+  // before claiming "needs key", otherwise drop it (matches prior behavior).
+  if (result.needsKey && !(await looksLikeUnsloth(baseUrl, timeoutMs))) return null;
+  return result.needsKey ? { url: result.url, models: [], needsKey: true } : result;
 }
 
 async function looksLikeUnsloth(baseUrl, timeoutMs) {
