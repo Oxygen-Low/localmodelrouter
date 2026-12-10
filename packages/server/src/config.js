@@ -8,20 +8,31 @@ const { DEFAULT_SERVER_PORT } = require('@lmr/shared');
 
 /**
  * Server configuration, driven by environment variables with sensible
- * defaults. The session secret is generated once per data dir so sessions
- * survive restarts but are not committed anywhere.
+ * defaults. Secrets (the session secret and the signup key) are generated once
+ * per data dir and persisted there, so they survive restarts and updates but
+ * are never committed to the repository.
  */
 function loadConfig(env = process.env) {
   const dataDir = env.LMR_DATA_DIR || path.join(os.homedir(), '.localmodelrouter', 'data');
-  const sessionSecretFile = path.join(dataDir, 'session-secret');
   fsSyncMkdir(dataDir);
-  const sessionSecret = readOrCreateSecret(sessionSecretFile);
+
+  const sessionSecret = readOrCreateSecret(
+    path.join(dataDir, 'session-secret'),
+    () => crypto.randomBytes(48).toString('hex')
+  );
+  // The signup key gates account creation. It is printed in the server logs at
+  // startup and can be handed to people who should be allowed to join.
+  const signupKey = readOrCreateSecret(
+    path.join(dataDir, 'signup-key'),
+    () => `lmr_signup_${crypto.randomBytes(24).toString('base64url')}`
+  );
 
   return {
     port: parseInt(env.PORT, 10) || DEFAULT_SERVER_PORT,
     hostBind: env.HOST_BIND || '0.0.0.0',
     dataDir,
     sessionSecret,
+    signupKey,
     heartbeatTTL: parseInt(env.HEARTBEAT_TTL, 10) || 45000,
     proxyTimeoutMs: parseInt(env.PROXY_TIMEOUT_MS, 10) || 120000,
   };
@@ -31,16 +42,16 @@ function fsSyncMkdir(dir) {
   fs.mkdirSync(dir, { recursive: true });
 }
 
-function readOrCreateSecret(file) {
+function readOrCreateSecret(file, generate) {
   try {
     const existing = fs.readFileSync(file, 'utf8').trim();
     if (existing) return existing;
-    // Empty/whitespace-only secret file: regenerate instead of signing all
-    // sessions with an empty HMAC key.
+    // Empty/whitespace-only secret file: regenerate instead of using an empty
+    // key (which would make every session/signup valid).
   } catch {
     // fall through to create
   }
-  const secret = crypto.randomBytes(48).toString('hex');
+  const secret = generate();
   fs.writeFileSync(file, secret);
   try {
     fs.chmodSync(file, 0o600);

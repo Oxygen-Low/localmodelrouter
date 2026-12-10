@@ -18,11 +18,13 @@ function main() {
   const proxy = createProxy({ registry, usageLogger, proxyTimeoutMs: config.proxyTimeoutMs });
   const middleware = buildMiddleware(store, config.sessionSecret);
 
-  const { app } = createApp({ store, registry, usageLogger, proxy, middleware, sessionSecret: config.sessionSecret });
+  const { app } = createApp({ store, registry, usageLogger, proxy, middleware, sessionSecret: config.sessionSecret, signupKey: config.signupKey });
 
   const server = app.listen(config.port, config.hostBind, () => {
     console.log(`[server] Local Model Router listening on http://${config.hostBind === '0.0.0.0' ? '0.0.0.0' : config.hostBind}:${config.port}`);
     console.log(`[server] data dir: ${config.dataDir}`);
+    console.log(`[server] signup key: ${config.signupKey}`);
+    console.log('[server] share the signup key with people who may create an account (also saved in <data dir>/signup-key)');
   });
 
   // Prune stale nodes periodically.

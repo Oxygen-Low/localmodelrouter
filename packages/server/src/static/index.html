@@ -16,16 +16,36 @@
   </header>
 
   <main>
-    <!-- Login -->
+    <!-- Login / signup -->
     <section id="login-view" class="card">
-      <h2>Sign in</h2>
-      <p class="muted">Enter your username and API token to view pooled models.</p>
+      <div class="tabs">
+        <button type="button" id="tab-login" class="tab active">Sign in</button>
+        <button type="button" id="tab-signup" class="tab">Create account</button>
+      </div>
+
       <form id="login-form">
         <label>Username <input type="text" id="login-username" autocomplete="username" required /></label>
         <label>API token <input type="password" id="login-token" autocomplete="current-password" required /></label>
         <button type="submit">Login</button>
       </form>
-      <p class="muted small">No account? Ask whoever runs this router for a signup token.</p>
+
+      <form id="signup-form" class="hidden">
+        <label>Username <input type="text" id="signup-username" autocomplete="username" pattern="[A-Za-z0-9._@\-]+" maxlength="64" required /></label>
+        <label>Signup key <input type="password" id="signup-key" required /></label>
+        <button type="submit">Create account</button>
+        <p class="muted small">
+          The signup key is printed in the server logs at startup and saved in the server's data directory.
+        </p>
+      </form>
+
+      <div id="signup-result" class="hidden">
+        <p>Account created. This is your API key — save it now, it is shown only once:</p>
+        <div class="copy-row">
+          <code id="new-api-key"></code>
+          <button type="button" id="copy-api-key">Copy</button>
+        </div>
+        <button type="button" id="goto-login" class="secondary">Go to sign in</button>
+      </div>
     </section>
 
     <!-- Dashboard -->

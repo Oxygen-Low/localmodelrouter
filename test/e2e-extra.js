@@ -3,6 +3,10 @@
 // Extra end-to-end checks against running server (:8093), client (:8090),
 // and fake-ollama (:11434). Run with: node test/e2e-extra.js
 
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
 const SERVER = process.env.SERVER_URL || 'http://localhost:8093';
 const CLIENT = 'http://localhost:8090';
 const OLLAMA = 'http://localhost:11434';
@@ -19,16 +23,45 @@ function assert(name, cond, extra) {
   }
 }
 
+function readSignupKey() {
+  if (process.env.LMR_SIGNUP_KEY) return process.env.LMR_SIGNUP_KEY;
+  const dir = process.env.LMR_DATA_DIR || path.join(os.homedir(), '.localmodelrouter', 'data');
+  return fs.readFileSync(path.join(dir, 'signup-key'), 'utf8').trim();
+}
+
 async function main() {
+  // Signup key enforcement.
+  let res = await fetch(`${SERVER}/api/signup`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: `nokey_${Date.now()}` }),
+  });
+  assert('signup without key is rejected', res.status === 401, String(res.status));
+
+  res = await fetch(`${SERVER}/api/signup`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: `badkey_${Date.now()}`, signupKey: 'definitely-wrong' }),
+  });
+  assert('signup with wrong key is rejected', res.status === 401, String(res.status));
+
+  res = await fetch(`${SERVER}/api/signup`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'not a valid user!', signupKey: readSignupKey() }),
+  });
+  assert('signup with invalid username is rejected', res.status === 400, String(res.status));
+
   // Sign up and configure the client.
   const signup = await fetch(`${SERVER}/api/signup`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username: `extra_${Date.now()}` }),
+    body: JSON.stringify({ username: `extra_${Date.now()}`, signupKey: readSignupKey() }),
   }).then((r) => r.json());
   const { username, token } = signup;
+  assert('signup with valid key returns a token', typeof token === 'string' && token.startsWith('lmr_'), JSON.stringify(signup));
 
-  let res = await fetch(`${CLIENT}/api/config/server`, {
+  res = await fetch(`${CLIENT}/api/config/server`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ serverIp: 'localhost', serverPort: new URL(SERVER).port, username, apiKey: token }),

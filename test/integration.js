@@ -5,6 +5,10 @@
 // Run with: node test/integration.js
 // Requires: server, client, and fake-ollama already running.
 
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
 const SERVER = process.env.SERVER_URL || 'http://localhost:8093';
 const CLIENT = 'http://localhost:8090';
 const OLLAMA = 'http://localhost:11434';
@@ -21,13 +25,20 @@ function assert(name, cond, extra) {
   }
 }
 
+function readSignupKey() {
+  if (process.env.LMR_SIGNUP_KEY) return process.env.LMR_SIGNUP_KEY;
+  const dir = process.env.LMR_DATA_DIR || path.join(os.homedir(), '.localmodelrouter', 'data');
+  return fs.readFileSync(path.join(dir, 'signup-key'), 'utf8').trim();
+}
+
 async function signup() {
   const res = await fetch(`${SERVER}/api/signup`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username: `itest_${Date.now()}`, password: 'x' }),
+    body: JSON.stringify({ username: `itest_${Date.now()}`, signupKey: readSignupKey() }),
   });
   const body = await res.json();
+  if (!res.ok) throw new Error(`signup failed (${res.status}): ${JSON.stringify(body)}`);
   return { username: body.username, token: body.token };
 }
 

@@ -38,8 +38,17 @@ npm run server          # listens on :8080 (override with PORT)
 npm run client          # listens on :8090
 ```
 
-The server serves a dashboard at <http://localhost:8080>. Open it and sign in with
-the token you create via `POST /api/signup` (or ask whoever runs the router).
+The server serves a dashboard at <http://localhost:8080>. On startup it prints
+a **signup key** to the logs:
+
+```
+[server] signup key: lmr_signup_…
+```
+
+Open the dashboard, choose **Create account**, enter the signup key, pick a
+username, and you'll get your API token. The key is also saved in the server's
+data directory (`signup-key`) so it survives restarts and updates; hand it to
+whoever should be allowed to join.
 
 ## How it works
 
@@ -70,7 +79,12 @@ to the requested format (Anthropic ↔ OpenAI), and logged.
 
 ## Auth & tokens
 
-- `POST /api/signup` → creates an account and returns a **single API token** (shown once).
+- **Signup key** → generated on first server start, printed in the server logs,
+  and persisted at `<data dir>/signup-key` (default data dir:
+  `~/.localmodelrouter/data`). Anyone with the key can create an account.
+- `POST /api/signup` → creates an account (with `signupKey` in the body or an
+  `X-Signup-Key` header) and returns a **single API token** (shown once). The
+  dashboard's "Create account" tab does the same.
 - `POST /api/login` → exchange the token for a session (dashboard cookie).
 - The token is sent as `Authorization: Bearer <token>` for model access and for host
   registration. Every access is logged with the token's owner, the model, the host, and
@@ -83,7 +97,7 @@ to the requested format (Anthropic ↔ OpenAI), and logged.
 
 | Method & path | Purpose |
 |---|---|
-| `POST /api/signup` | Create account, return API token |
+| `POST /api/signup` | Create account (requires the signup key), return API token |
 | `POST /api/login` / `GET /api/me` / `POST /api/logout` | Session |
 | `POST /api/token/reset` | Revoke + mint a new token |
 | `POST /api/hosts` | Register/update this node + its models |

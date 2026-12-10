@@ -8,6 +8,15 @@ const els = {
   loginForm: document.getElementById('login-form'),
   loginUsername: document.getElementById('login-username'),
   loginToken: document.getElementById('login-token'),
+  tabLogin: document.getElementById('tab-login'),
+  tabSignup: document.getElementById('tab-signup'),
+  signupForm: document.getElementById('signup-form'),
+  signupUsername: document.getElementById('signup-username'),
+  signupKey: document.getElementById('signup-key'),
+  signupResult: document.getElementById('signup-result'),
+  newApiKey: document.getElementById('new-api-key'),
+  copyApiKey: document.getElementById('copy-api-key'),
+  gotoLogin: document.getElementById('goto-login'),
   userBadge: document.getElementById('user-badge'),
   logoutBtn: document.getElementById('logout-btn'),
   modelsBody: document.querySelector('#models-table tbody'),
@@ -17,6 +26,7 @@ const els = {
 };
 
 let sessionToken = null; // server session cookie is sent automatically by fetch
+let signedIn = false;
 
 async function api(path, options = {}) {
   const res = await fetch(path, {
@@ -39,6 +49,7 @@ async function checkAuth() {
 }
 
 function showDashboard(username) {
+  signedIn = true;
   els.loginView.classList.add('hidden');
   els.dashboardView.classList.remove('hidden');
   els.userBadge.textContent = `signed in as ${username}`;
@@ -62,6 +73,54 @@ els.loginForm.addEventListener('submit', async (e) => {
     alert(err.message);
   }
 });
+
+// ---- Signup --------------------------------------------------------------
+
+function showTab(name) {
+  const signup = name === 'signup';
+  els.tabLogin.classList.toggle('active', !signup);
+  els.tabSignup.classList.toggle('active', signup);
+  els.loginForm.classList.toggle('hidden', signup);
+  els.signupForm.classList.toggle('hidden', !signup);
+  els.signupResult.classList.add('hidden');
+}
+
+els.tabLogin.addEventListener('click', () => showTab('login'));
+els.tabSignup.addEventListener('click', () => showTab('signup'));
+
+els.signupForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    const result = await api('/api/signup', {
+      method: 'POST',
+      body: JSON.stringify({
+        username: els.signupUsername.value.trim(),
+        signupKey: els.signupKey.value.trim(),
+      }),
+    });
+    els.signupForm.classList.add('hidden');
+    els.signupResult.classList.remove('hidden');
+    els.newApiKey.textContent = result.token;
+    els.signupKey.value = '';
+    // Remember the credentials so "Go to sign in" can prefill them.
+    els.loginUsername.value = result.username;
+    els.loginToken.value = result.token;
+  } catch (err) {
+    alert(err.message);
+  }
+});
+
+els.copyApiKey.addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(els.newApiKey.textContent);
+    els.copyApiKey.textContent = 'Copied';
+    setTimeout(() => { els.copyApiKey.textContent = 'Copy'; }, 1500);
+  } catch {
+    /* clipboard unavailable — the key is visible and selectable */
+  }
+});
+
+els.gotoLogin.addEventListener('click', () => showTab('login'));
 
 els.logoutBtn.addEventListener('click', async () => {
   await api('/api/logout', { method: 'POST' });
@@ -136,6 +195,7 @@ function renderUsage(logs) {
 }
 
 async function refresh() {
+  if (!signedIn) return;
   try {
     const [hostsRes, usageRes] = await Promise.all([
       api('/api/hosts'),

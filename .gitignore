@@ -4,6 +4,10 @@ node_modules/
 # Server data (users, hosts, usage logs) — machine-specific, never commit
 packages/server/data/
 
+# Secrets (session signing key, signup gate) if a data dir lives in the repo
+signup-key
+session-secret
+
 # Client local config (server IP, token) — machine-specific
 *.local.json
 !*.example.local.json

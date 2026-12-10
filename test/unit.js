@@ -14,6 +14,7 @@ const { Registry } = require('../packages/server/src/registry/registry');
 const { UsageLogger } = require('../packages/server/src/usage/logger');
 const convert = require('../packages/server/src/proxy/convert');
 const { createAutoUpdater } = require('../packages/shared/src/auto-update');
+const { loadConfig } = require('../packages/server/src/config');
 
 let passed = 0;
 let failed = 0;
@@ -120,6 +121,25 @@ async function main() {
       assert.strictEqual(rows.length, 2);
       assert.deepStrictEqual(rows.map((r) => r.sequence), [3, 4]);
       assert.strictEqual(logger.list({ model: 'nope' }, 10).length, 0);
+    } finally {
+      rmrf(dir);
+    }
+  });
+
+  await test('signup key is generated once and persisted across loads', () => {
+    const dir = tmpDir('lmr-config-');
+    try {
+      const a = loadConfig({ LMR_DATA_DIR: dir });
+      const b = loadConfig({ LMR_DATA_DIR: dir });
+      assert.ok(a.signupKey && a.signupKey.startsWith('lmr_signup_'), a.signupKey);
+      assert.strictEqual(a.signupKey, b.signupKey, 'key must persist across restarts');
+      assert.strictEqual(fs.readFileSync(path.join(dir, 'signup-key'), 'utf8').trim(), a.signupKey);
+
+      // An empty key file must regenerate instead of allowing empty-key signup.
+      fs.writeFileSync(path.join(dir, 'signup-key'), '  \n');
+      const c = loadConfig({ LMR_DATA_DIR: dir });
+      assert.notStrictEqual(c.signupKey, a.signupKey);
+      assert.ok(c.signupKey.startsWith('lmr_signup_'));
     } finally {
       rmrf(dir);
     }

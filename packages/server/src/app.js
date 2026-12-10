@@ -1,9 +1,20 @@
 'use strict';
 
 const path = require('path');
+const crypto = require('crypto');
 const express = require('express');
 const { sendStaticFile } = require('@lmr/shared');
 const { hashPassword, signValue } = require('./auth/auth');
+
+const USERNAME_RE = /^[A-Za-z0-9._@-]{1,64}$/;
+
+/** Constant-time comparison of two secrets (hashing equalizes lengths). */
+function secretsMatch(provided, expected) {
+  if (typeof provided !== 'string' || !provided || !expected) return false;
+  const a = crypto.createHash('sha256').update(provided).digest();
+  const b = crypto.createHash('sha256').update(expected).digest();
+  return crypto.timingSafeEqual(a, b);
+}
 const { createProxy } = require('./proxy/proxy');
 const { UsageLogger } = require('./usage/logger');
 const { Registry } = require('./registry/registry');
@@ -41,7 +52,7 @@ function asyncHandler(fn) {
  * Wire the Express app: auth routes, registry, usage, /v1 proxy, and the
  * static dashboard. Returns { app, registry, usageLogger }.
  */
-function createApp({ store, registry, usageLogger, proxy, middleware, sessionSecret }) {
+function createApp({ store, registry, usageLogger, proxy, middleware, sessionSecret, signupKey }) {
   const app = express();
   app.use(express.json({ limit: '4mb' }));
   app.use((req, res, next) => {
@@ -53,11 +64,25 @@ function createApp({ store, registry, usageLogger, proxy, middleware, sessionSec
 
   app.post('/api/signup', (req, res) => {
     const { username, password } = req.body || {};
-    if (!username || typeof username !== 'string') {
-      return res.status(400).json({ error: { message: 'username is required' } });
+    const provided = (req.body && req.body.signupKey) || req.headers['x-signup-key'];
+    if (!secretsMatch(provided, signupKey)) {
+      return res.status(401).json({
+        error: {
+          message: 'invalid or missing signup key (it is printed in the server logs)',
+          type: 'invalid_request_error',
+        },
+      });
+    }
+    if (!username || typeof username !== 'string' || !USERNAME_RE.test(username.trim())) {
+      return res.status(400).json({
+        error: { message: 'username must be 1-64 characters: letters, digits, dot, underscore, @ or dash' },
+      });
     }
     try {
-      const user = store.createUser({ username, passwordHash: password ? hashPassword(password) : null });
+      const user = store.createUser({
+        username: username.trim(),
+        passwordHash: password ? hashPassword(password) : null,
+      });
       return res.status(201).json({ username: user.username, token: user.token, warn: 'save this token; it is shown only once' });
     } catch (err) {
       return res.status(err.statusCode || 500).json({ error: { message: err.message } });
