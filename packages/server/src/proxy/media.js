@@ -62,6 +62,9 @@ function createMediaHandler({ modality, registry, usageLogger, timeoutMs }) {
           format: modality,
           modality,
           stream: false,
+          // Media requests are not chat prompts, so they get an explicit
+          // label instead of the agent guess used for chat requests.
+          usage: `${modality.charAt(0).toUpperCase()}${modality.slice(1)} generation`,
           // For media there are no tokens; record the produced byte count.
           size: bytes,
           input_tokens: 0,

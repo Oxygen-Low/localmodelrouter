@@ -12,6 +12,7 @@ const { parseSSE, flushSSE, formatSSE } = require('../packages/shared/src/sse');
 const { createDataStore } = require('../packages/server/src/datastore/datastore');
 const { Registry } = require('../packages/server/src/registry/registry');
 const { UsageLogger } = require('../packages/server/src/usage/logger');
+const { classifyUsage } = require('../packages/server/src/usage/classify');
 const convert = require('../packages/server/src/proxy/convert');
 const { createAutoUpdater } = require('../packages/shared/src/auto-update');
 const { loadConfig, resolveDataDir } = require('../packages/server/src/config');
@@ -131,6 +132,82 @@ async function main() {
     } finally {
       rmrf(dir);
     }
+  });
+
+  console.log('Usage classification');
+  await test('recognizes coding agents from their system prompts', () => {
+    const cases = [
+      ['Claude code', { system: "You are Claude Code, Anthropic's official CLI for Claude.", messages: [{ role: 'user', content: 'fix the bug' }] }],
+      ['Opencode', { messages: [{ role: 'system', content: 'You are opencode, an AI coding agent.' }, { role: 'user', content: 'fix the bug' }] }],
+      ['Openhands', { system: 'You are OpenHands, an AI software engineer.', messages: [{ role: 'user', content: 'fix the bug' }] }],
+      ['Qwen Code', { system: 'You are Qwen Code, an AI-powered coding assistant.', messages: [{ role: 'user', content: 'fix the bug' }] }],
+      ['Cline', { system: 'You are Cline, a highly skilled software engineer.', messages: [{ role: 'user', content: 'fix the bug' }] }],
+      ['Codex CLI', { system: 'You are Codex, a coding agent running in the Codex CLI.', messages: [{ role: 'user', content: 'fix the bug' }] }],
+      ['Hermes agent', { system: 'You are Hermes, an agent built by Nous Research.', messages: [{ role: 'user', content: 'fix the bug' }] }],
+    ];
+    for (const [expected, body] of cases) {
+      assert.strictEqual(classifyUsage(body), expected, JSON.stringify(body));
+    }
+    // Anthropic Messages shape: system is a block array, content is blocks.
+    assert.strictEqual(
+      classifyUsage({
+        system: [{ type: 'text', text: 'You are Claude Code, Anthropic\'s official CLI for Claude.' }],
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'fix the bug' }] }],
+      }),
+      'Claude code'
+    );
+  });
+
+  await test('falls back to Agentic with tools and Chat without them', () => {
+    assert.strictEqual(classifyUsage({ messages: [{ role: 'user', content: 'hello' }] }), 'Chat');
+    assert.strictEqual(
+      classifyUsage({
+        messages: [{ role: 'user', content: 'hello' }],
+        tools: [{ type: 'function', function: { name: 'get_weather' } }],
+      }),
+      'Agentic'
+    );
+    assert.strictEqual(
+      classifyUsage({
+        messages: [
+          { role: 'user', content: 'hi' },
+          { role: 'assistant', content: '', tool_calls: [{ id: '1', function: { name: 'x' } }] },
+          { role: 'tool', tool_call_id: '1', content: 'ok' },
+        ],
+      }),
+      'Agentic'
+    );
+    assert.strictEqual(
+      classifyUsage({
+        messages: [{ role: 'user', content: [{ type: 'tool_result', tool_use_id: 't', content: 'ok' }] }],
+      }),
+      'Agentic'
+    );
+  });
+
+  await test('agent names merely mentioned in a user message do not decide', () => {
+    const body = {
+      messages: [{ role: 'user', content: 'Compare Claude Code, Cline, Opencode, OpenHands, Qwen Code, Codex CLI and Hermes agent.' }],
+    };
+    assert.strictEqual(classifyUsage(body), 'Chat');
+  });
+
+  await test('tool fingerprints identify an agent when the prompt does not', () => {
+    assert.strictEqual(
+      classifyUsage({
+        messages: [{ role: 'user', content: 'go' }],
+        tools: [{ type: 'function', function: { name: 'str_replace_editor' } }],
+      }),
+      'Openhands'
+    );
+    // Anthropic tools are flat: { name, description, input_schema }.
+    assert.strictEqual(
+      classifyUsage({
+        messages: [{ role: 'user', content: 'go' }],
+        tools: [{ name: 'apply_patch', description: 'edit files', input_schema: { type: 'object' } }],
+      }),
+      'Codex CLI'
+    );
   });
 
   await test('signup key is generated once and persisted across loads', () => {

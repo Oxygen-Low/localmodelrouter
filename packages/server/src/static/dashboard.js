@@ -226,7 +226,7 @@ function renderHosts(hosts) {
 function renderUsage(logs) {
   els.usageBody.innerHTML = '';
   if (logs.length === 0) {
-    els.usageBody.innerHTML = `<tr><td colspan="8" class="muted">No usage recorded yet.</td></tr>`;
+    els.usageBody.innerHTML = `<tr><td colspan="9" class="muted">No usage recorded yet.</td></tr>`;
     return;
   }
   for (const log of logs) {
@@ -236,6 +236,7 @@ function renderUsage(logs) {
       <td><span class="tag">${escapeHtml(log.model || '—')}</span></td>
       <td>${escapeHtml(log.host || '—')}</td>
       <td>${escapeAttr(log.format || '—')}</td>
+      <td>${escapeHtml(log.usage || '—')}</td>
       <td>${log.input_tokens ?? '—'}</td>
       <td>${log.size ?? '—'}</td>
       <td>${escapeHtml(log.status ?? '—')}</td>`;

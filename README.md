@@ -12,7 +12,8 @@ can both **host** models it owns and **consume** the pooled models.
   dashboard, host registration, and model access, and is logged per request so you
   can see who used what.
 - 📊 **Usage logging** — every generation is recorded (who, which model, which host,
-  token counts, status).
+  token counts, status) plus a guess at what it was used for: a known coding agent
+  (Claude Code, Cline, Opencode, …), generic agentic tool use, or plain chat.
 - 🎨 **Image, audio, and video** — models are pooled by modality; the router exposes
   OpenAI-style generation endpoints and streams the host's response back unchanged.
 
@@ -120,8 +121,9 @@ router.
   dashboard's "Create account" tab does the same.
 - `POST /api/login` → exchange the token for a session (dashboard cookie).
 - The token is sent as `Authorization: Bearer <token>` for model access and for host
-  registration. Every access is logged with the token's owner, the model, the host, and
-  token counts — viewable in the dashboard's usage view.
+  registration. Every access is logged with the token's owner, the model, the host,
+  token counts, and a usage guess (which coding agent, agentic tool use, or chat) —
+  viewable in the dashboard's usage view.
 - `POST /api/token/reset` → mint a new token if the old one was lost.
 
 ## Generating media

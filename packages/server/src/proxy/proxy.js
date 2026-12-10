@@ -11,6 +11,7 @@ const {
 } = require('./convert');
 const { forwardToHost, UpstreamError } = require('./forward');
 const { createMediaProxy } = require('./media');
+const { classifyUsage } = require('../usage/classify');
 
 /**
  * Build the /v1/* proxy handlers bound to the registry, usage logger, and
@@ -95,6 +96,10 @@ function createHandler({ format, registry, usageLogger, proxyTimeoutMs }) {
     const startedAt = Date.now();
 
     const hostLabel = `${host.host}:${host.port}`;
+    // What the caller likely is (coding agent, generic tool use, chat). The
+    // guess is based on the prompt and tools, so it is computed once here and
+    // attached to the single usage record for this request.
+    const usageGuess = classifyUsage(body);
     let logged = false;
     const logUsage = (status, usage, error) => {
       if (logged) return;
@@ -106,6 +111,7 @@ function createHandler({ format, registry, usageLogger, proxyTimeoutMs }) {
           host: hostLabel,
           format,
           stream: streaming,
+          usage: usageGuess,
           size: (usage && usage.completion_tokens) || 0,
           input_tokens: (usage && usage.prompt_tokens) || 0,
           duration_ms: Date.now() - startedAt,
