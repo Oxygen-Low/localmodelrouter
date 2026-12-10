@@ -347,3 +347,29 @@ button:disabled { opacity: .5; cursor: not-allowed; filter: none; }
 .chat-input-row button { height: 40px; flex: none; }
 
 #chat-status { margin: 0; min-height: 16px; }
+
+/* ---- Active-request rows (usage table) -------------------------------- */
+
+.active-request td { background: rgba(91,140,255,.04); }
+.active-status { white-space: nowrap; }
+
+/* Loading wheel to the right of a status while a request generates. */
+.spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-left: 8px;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  vertical-align: middle;
+  animation: spinner-rotate 0.7s linear infinite;
+}
+
+@keyframes spinner-rotate {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner { animation: none; }
+}

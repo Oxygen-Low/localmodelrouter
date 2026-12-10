@@ -19,17 +19,20 @@ app.post('/api/chat', (req, res) => {
   const chunks = text.split(' ');
   // Reasoning arrives before the answer, like a real thinking model.
   const thinking = ['Let me ', 'think about that. '];
+  // Chunk delay is fixed at 10 ms by default; tests override it via
+  // FAKE_OLLAMA_CHUNK_MS to widen the in-flight window they assert on.
+  const CHUNK_MS = parseInt(process.env.FAKE_OLLAMA_CHUNK_MS || '10', 10);
   let t = 0;
   let i = 0;
   const tick = () => {
     if (t < thinking.length) {
       res.write(JSON.stringify({ message: { role: 'assistant', thinking: thinking[t] }, done: false }) + '\n');
       t++;
-      setTimeout(tick, 10);
+      setTimeout(tick, CHUNK_MS);
     } else if (i < chunks.length) {
       res.write(JSON.stringify({ message: { role: 'assistant', content: chunks[i] + ' ' }, done: false }) + '\n');
       i++;
-      setTimeout(tick, 10);
+      setTimeout(tick, CHUNK_MS);
     } else {
       res.write(JSON.stringify({ done: true, usage: { prompt_tokens: 5, completion_tokens: chunks.length } }) + '\n');
       res.end();
