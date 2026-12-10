@@ -24,6 +24,7 @@ function defaultConfig() {
     unslothApiKey: null,
     openaiApiKey: null, // optional key for OpenAI-compatible media backends
     apiKey: null, // server token, from sign-in
+    customBackends: [], // [{ url, name, apiKey }] client-only; never sent to the router
     hostedModels: [], // [{ model, backend, backendUrl, modality }] persisted across restarts
   };
 }
