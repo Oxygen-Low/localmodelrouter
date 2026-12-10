@@ -1079,6 +1079,73 @@ setTimeout(() => process.exit(0), 8000);
     assert.deepStrictEqual(cleanRemoteModels(undefined), []);
   });
 
+  console.log('Cloudflare tunnel');
+  await test('parseTunnelUrl finds the quick-tunnel URL and ignores other lines', () => {
+    const { parseTunnelUrl } = require('../packages/server/src/remote/tunnel');
+    const line =
+      '2026-12-10T21:01:27Z INF |  https://plain-fox-tries-carefully.trycloudflare.com  |';
+    assert.strictEqual(parseTunnelUrl(line), 'https://plain-fox-tries-carefully.trycloudflare.com');
+    assert.strictEqual(parseTunnelUrl('INF Registered tunnel connection'), null);
+    assert.strictEqual(parseTunnelUrl(''), null);
+    assert.strictEqual(parseTunnelUrl(undefined), null);
+  });
+
+  await test('tunnel manager reports the URL, restarts after a crash, and stops', async () => {
+    const { EventEmitter } = require('events');
+    const { createTunnelManager } = require('../packages/server/src/remote/tunnel');
+
+    const spawned = [];
+    const spawnImpl = (cmd, args) => {
+      const proc = new EventEmitter();
+      proc.stdout = new EventEmitter();
+      proc.stderr = new EventEmitter();
+      proc.kill = () => proc.emit('exit', 0);
+      spawned.push({ proc, cmd, args });
+      return proc;
+    };
+
+    const manager = createTunnelManager({
+      cloudflaredPath: 'cloudflared',
+      targetUrl: 'http://127.0.0.1:8099',
+      spawnImpl,
+      restartDelayMs: 10,
+      maxRestarts: 2,
+    });
+
+    manager.start();
+    assert.strictEqual(spawned.length, 1);
+    assert.deepStrictEqual(spawned[0].args, [
+      'tunnel',
+      '--url',
+      'http://127.0.0.1:8099',
+      '--no-autoupdate',
+    ]);
+    assert.strictEqual(manager.status().status, 'starting');
+
+    spawned[0].proc.stderr.emit(
+      'data',
+      'INF |  https://plain-fox-tries-carefully.trycloudflare.com  |\n'
+    );
+    assert.strictEqual(manager.status().status, 'running');
+    assert.strictEqual(manager.status().url, 'https://plain-fox-tries-carefully.trycloudflare.com');
+
+    spawned[0].proc.emit('exit', 1);
+    await sleep(40);
+    assert.strictEqual(spawned.length, 2);
+
+    spawned[1].proc.emit('exit', 1);
+    await sleep(40);
+    assert.strictEqual(spawned.length, 3);
+
+    spawned[2].proc.emit('exit', 1);
+    await sleep(40);
+    assert.strictEqual(spawned.length, 3, 'gives up after maxRestarts');
+    assert.strictEqual(manager.status().status, 'failed');
+
+    manager.stop();
+    assert.strictEqual(manager.status().status, 'stopped');
+  });
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed > 0 ? 1 : 0);
 }
